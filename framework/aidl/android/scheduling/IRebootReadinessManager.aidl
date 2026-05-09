@@ -17,13 +17,26 @@
 package android.scheduling;
 
 import android.scheduling.IRequestRebootReadinessStatusListener;
+import android.scheduling.RebootClientId;
+import android.scheduling.RebootRequest;
 
-
-/** @hide */
+/**
+ * The service that holds both the implementation for reboot readiness and reboot scheduler.
+ * The reboot scheduler was implemented on top of this service in order to achieve
+ * backward-compatibility. For a new separate system service a new SEPolicy declaration is
+ * needed, which is directly tied to am Android platform release.
+ * @hide
+ */
 interface IRebootReadinessManager {
+    /** Reboot readiness implementation */
     void markRebootPending(in String callingPackage);
     void cancelPendingReboot(in String callingPackage);
     boolean isReadyToReboot();
     void addRequestRebootReadinessStatusListener(in IRequestRebootReadinessStatusListener listener);
-    void removeRequestRebootReadinessStatusListener(in IRequestRebootReadinessStatusListener listener);
+    void removeRequestRebootReadinessStatusListener(
+            in IRequestRebootReadinessStatusListener listener);
+
+    /** Reboot scheduler implementation */
+    void scheduleReboot(in RebootRequest request);
+    void cancelReboot(in RebootClientId clientId);
 }
