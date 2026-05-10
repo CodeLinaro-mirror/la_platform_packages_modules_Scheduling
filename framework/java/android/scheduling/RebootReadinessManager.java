@@ -49,8 +49,6 @@ import java.util.concurrent.Executor;
  * inform the reboot readiness decision in the case that they are performing important work
  * that should not be interrupted by a reboot. An example of reboot-blocking work is tethering
  * to another device.
- *
- * @hide
  */
 @SystemApi
 @SystemService(Context.REBOOT_READINESS_SERVICE)
@@ -73,7 +71,6 @@ public final class RebootReadinessManager {
      * This is a protected intent that can only be sent by the system.
      *
      * @see #EXTRA_IS_READY_TO_REBOOT
-     * @hide
      */
     @SystemApi
     @SdkConstant(SdkConstant.SdkConstantType.BROADCAST_INTENT_ACTION)
@@ -83,7 +80,6 @@ public final class RebootReadinessManager {
      * A boolean extra used with {@link #ACTION_REBOOT_READY} which indicates if the
      * device is ready to reboot.
      * Will be {@code true} if ready to reboot, {@code false} otherwise.
-     * @hide
      */
     @SystemApi
     public static final String EXTRA_IS_READY_TO_REBOOT =
@@ -145,8 +141,6 @@ public final class RebootReadinessManager {
      * subsystem is performing work that should block the reboot. If reboot-blocking work is being
      * performed, this response may indicate the estimated completion time of this work, if that
      * value is known.
-     *
-     * @hide
      */
     @SystemApi
     public static final class RebootReadinessStatus {
