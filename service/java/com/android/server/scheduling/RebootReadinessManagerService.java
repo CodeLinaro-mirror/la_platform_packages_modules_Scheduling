@@ -42,10 +42,15 @@ import android.os.UserHandle;
 import android.provider.DeviceConfig;
 import android.scheduling.IRebootReadinessManager;
 import android.scheduling.IRequestRebootReadinessStatusListener;
+import android.scheduling.RebootClientId;
+import android.scheduling.RebootRequest;
 import android.scheduling.RebootReadinessManager;
 import android.util.ArraySet;
 import android.util.Log;
 import android.util.SparseArray;
+import android.annotation.RequiresFlag;
+import com.android.scheduling.flags.Flags;
+import com.android.server.scheduling.rebootscheduler.RebootScheduler;
 
 import com.android.internal.annotations.GuardedBy;
 import com.android.internal.annotations.VisibleForTesting;
@@ -84,6 +89,8 @@ public class RebootReadinessManagerService extends IRebootReadinessManager.Stub 
     private final AlarmManager mAlarmManager;
 
     private final RebootReadinessLogger mRebootReadinessLogger;
+
+    private final RebootScheduler mRebootScheduler;
 
     // For testing purposes only. Listeners whose names start with this prefix will be able to
     // inform the reboot signal, even if subsystem checks are disabled for testing.
@@ -234,6 +241,11 @@ public class RebootReadinessManagerService extends IRebootReadinessManager.Stub 
         }
         mHandler.post(mRebootReadinessLogger::readMetricsPostReboot);
         mContext = context;
+        if (Flags.enableRebootSchedulerInternalImplementation()) {
+            mRebootScheduler = new RebootScheduler(context);
+        } else {
+            mRebootScheduler = null;
+        }
     }
 
     @Override
@@ -349,6 +361,28 @@ public class RebootReadinessManagerService extends IRebootReadinessManager.Stub 
         mContext.enforceCallingPermission(Manifest.permission.SIGNAL_REBOOT_READINESS,
                 "Caller does not have SIGNAL_REBOOT_READINESS permission.");
         mCallbacks.unregister(callback);
+    }
+
+    @Override
+    @RequiresFlag(Flags.FLAG_ENABLE_REBOOT_SCHEDULER_INTERNAL_IMPLEMENTATION)
+    public void scheduleReboot(RebootRequest request) {
+        if (mRebootScheduler == null) {
+            Log.w(TAG, "Reboot scheduler feature is disabled.");
+            return;
+        }
+
+        mRebootScheduler.scheduleReboot(request);
+    }
+
+    @Override
+    @RequiresFlag(Flags.FLAG_ENABLE_REBOOT_SCHEDULER_INTERNAL_IMPLEMENTATION)
+    public void cancelReboot(RebootClientId clientId) {
+        if (mRebootScheduler == null) {
+            Log.w(TAG, "Reboot scheduler feature is disabled.");
+            return;
+        }
+
+        mRebootScheduler.cancelReboot(clientId);
     }
 
     private void pollRebootReadinessState() {
