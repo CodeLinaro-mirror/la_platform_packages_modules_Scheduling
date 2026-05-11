@@ -1,0 +1,239 @@
+/*
+ * Copyright (C) 2026 The Android Open Source Project
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+package com.android.server.scheduling.rebootscheduler;
+
+import static com.google.common.truth.Truth.assertThat;
+
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.atLeastOnce;
+import static org.mockito.Mockito.inOrder;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import android.app.AlarmManager;
+import android.content.Context;
+import android.os.RecoverySystem;
+import android.scheduling.RebootClientId;
+import android.scheduling.RebootRequest;
+import android.scheduling.RebootRequestMode;
+
+import androidx.test.InstrumentationRegistry;
+
+import com.android.dx.mockito.inline.extended.ExtendedMockito;
+import com.android.dx.mockito.inline.extended.StaticMockitoSession;
+import com.android.server.scheduling.rebootscheduler.RebootWindow;
+
+import org.junit.After;
+import org.junit.Before;
+import org.junit.Test;
+import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
+import org.mockito.quality.Strictness;
+
+import java.io.IOException;
+
+public class RebootSchedulerTest {
+
+    private Context mContext;
+    private AlarmManager mAlarmManager;
+
+    private StaticMockitoSession mSession;
+
+    private RebootScheduler mRebootScheduler;
+    private RebootRequestTracker mRequestTracker;
+
+    @Before
+    public void setUp() {
+        mSession =
+                ExtendedMockito.mockitoSession()
+                        .mockStatic(RecoverySystem.class)
+                        .strictness(Strictness.LENIENT)
+                        .startMocking();
+        mContext = spy(InstrumentationRegistry.getContext());
+        mAlarmManager = spy(mContext.getSystemService(AlarmManager.class));
+        mRequestTracker = new RebootRequestTracker();
+        when(mContext.getSystemService(AlarmManager.class)).thenReturn(mAlarmManager);
+        when(mContext.checkCallingOrSelfPermission(android.Manifest.permission.REBOOT))
+                .thenReturn(android.content.pm.PackageManager.PERMISSION_GRANTED);
+        mRebootScheduler =
+                new RebootScheduler(
+                        mContext,
+                        new RebootWindow(
+                                java.time.LocalTime.of(2, 0), java.time.LocalTime.of(4, 0)),
+                        mRequestTracker,
+                        Runnable::run);
+
+        ExtendedMockito.doNothing()
+                .when(() -> RecoverySystem.prepareForUnattendedUpdate(any(), anyString(), any()));
+        ExtendedMockito.doReturn(RecoverySystem.RESUME_ON_REBOOT_REBOOT_ERROR_NONE)
+                .when(() -> RecoverySystem.rebootAndApply(any(), anyString(), anyBoolean()));
+    }
+
+    @After
+    public void tearDown() {
+        mSession.finishMocking();
+    }
+
+    @Test
+    public void scheduleReboot_addsRequestAndSchedulesAlarm() throws Exception {
+        RebootRequest request = createWindowRequest("com.pkg", 0);
+
+        mRebootScheduler.scheduleReboot(request);
+
+        assertThat(request.timestampSeconds).isGreaterThan(0L);
+        assertThat(mRequestTracker.getClientRequest(request.clientId)).isEqualTo(request);
+        InOrder inOrder = inOrder(mAlarmManager);
+        inOrder.verify(mAlarmManager).cancel(any(android.app.PendingIntent.class));
+        inOrder.verify(mAlarmManager)
+                .setExactAndAllowWhileIdle(
+                        eq(AlarmManager.RTC_WAKEUP),
+                        anyLong(),
+                        any(android.app.PendingIntent.class));
+    }
+
+    @Test
+    public void scheduleReboot_immediateRequest_addsRequestButDoesNotScheduleAlarm()
+            throws Exception {
+        RebootRequest request = createImmediateRequest("com.pkg");
+
+        mRebootScheduler.scheduleReboot(request);
+
+        assertThat(request.timestampSeconds).isGreaterThan(0L);
+        assertThat(mRequestTracker.getClientRequest(request.clientId)).isEqualTo(request);
+        verify(mAlarmManager, never())
+                .setExactAndAllowWhileIdle(
+                        anyInt(), anyLong(), any(android.app.PendingIntent.class));
+    }
+
+    @Test
+    public void scheduleReboot_immediateThenWindowRequest_schedulesAlarm() throws Exception {
+        RebootRequest immediateRequest = createImmediateRequest("com.pkg1");
+        RebootRequest windowRequest = createWindowRequest("com.pkg2", 0);
+
+        mRebootScheduler.scheduleReboot(immediateRequest);
+        mRebootScheduler.scheduleReboot(windowRequest);
+
+        assertThat(mRequestTracker.getClientRequest(immediateRequest.clientId))
+                .isEqualTo(immediateRequest);
+        assertThat(mRequestTracker.getClientRequest(windowRequest.clientId))
+                .isEqualTo(windowRequest);
+        verify(mAlarmManager)
+                .setExactAndAllowWhileIdle(
+                        eq(AlarmManager.RTC_WAKEUP),
+                        anyLong(),
+                        any(android.app.PendingIntent.class));
+    }
+
+    @Test
+    public void scheduleReboot_twoWindowRequests_schedulesAlarmTwice() throws Exception {
+        RebootRequest request1 = createWindowRequest("com.pkg1", 0);
+        RebootRequest request2 = createWindowRequest("com.pkg1", 432432432);
+
+        mRebootScheduler.scheduleReboot(request1);
+        mRebootScheduler.scheduleReboot(request2);
+
+        assertThat(mRequestTracker.getClientRequest(createClientId("com.pkg1")))
+                .isEqualTo(request2);
+
+        InOrder inOrder = inOrder(mAlarmManager);
+        inOrder.verify(mAlarmManager).cancel(any(android.app.PendingIntent.class));
+        inOrder.verify(mAlarmManager)
+                .setExactAndAllowWhileIdle(
+                        eq(AlarmManager.RTC_WAKEUP),
+                        anyLong(),
+                        any(android.app.PendingIntent.class));
+        inOrder.verify(mAlarmManager).cancel(any(android.app.PendingIntent.class));
+        inOrder.verify(mAlarmManager)
+                .setExactAndAllowWhileIdle(
+                        eq(AlarmManager.RTC_WAKEUP),
+                        anyLong(),
+                        any(android.app.PendingIntent.class));
+    }
+
+    @Test
+    public void scheduleReboot_onAlarmTriggeredInWindow_callsRebootAndApply() throws Exception {
+        ArgumentCaptor<android.content.BroadcastReceiver> receiverCaptor =
+                ArgumentCaptor.forClass(android.content.BroadcastReceiver.class);
+        RebootScheduler allDayScheduler =
+                new RebootScheduler(
+                        mContext,
+                        new RebootWindow(
+                                java.time.LocalTime.MIN, java.time.LocalTime.MAX),
+                        mRequestTracker,
+                        Runnable::run);
+        verify(mContext, atLeastOnce())
+                .registerReceiver(
+                        receiverCaptor.capture(),
+                        any(android.content.IntentFilter.class),
+                        eq(Context.RECEIVER_NOT_EXPORTED));
+        RebootRequest request = createWindowRequest("com.pkg", 0);
+
+        allDayScheduler.scheduleReboot(request);
+        verify(mAlarmManager)
+                .setExactAndAllowWhileIdle(
+                        anyInt(), anyLong(), any(android.app.PendingIntent.class));
+        receiverCaptor.getValue().onReceive(mContext, new android.content.Intent());
+
+        ExtendedMockito.verify(
+                () ->
+                        RecoverySystem.rebootAndApply(
+                                mContext, "Reboot performed by RebootScheduler", false));
+    }
+
+    @Test
+    public void scheduleReboot_preparationFails_doesNotScheduleAlarm() throws Exception {
+        RebootRequest request = createWindowRequest("com.pkg", 0);
+        ExtendedMockito.doThrow(new IOException())
+                .when(() -> RecoverySystem.prepareForUnattendedUpdate(any(), any(), any()));
+
+        mRebootScheduler.scheduleReboot(request);
+
+        verify(mAlarmManager, never())
+                .setExactAndAllowWhileIdle(
+                        anyInt(), anyLong(), any(android.app.PendingIntent.class));
+    }
+
+    private static RebootClientId createClientId(String packageName) {
+        RebootClientId id = new RebootClientId();
+        id.packageName = packageName;
+        return id;
+    }
+
+    private static RebootRequest createImmediateRequest(String packageName) {
+        RebootRequest req = new RebootRequest();
+        req.clientId = createClientId(packageName);
+        req.mode = RebootRequestMode.IMMEDIATE_WHEN_READY;
+        req.timestampSeconds = 1000L;
+        req.delaySeconds = 0;
+        return req;
+    }
+
+    private static RebootRequest createWindowRequest(String packageName, long delaySeconds) {
+        RebootRequest req = new RebootRequest();
+        req.clientId = createClientId(packageName);
+        req.mode = RebootRequestMode.WITHIN_WINDOW;
+        req.timestampSeconds = 1000L;
+        req.delaySeconds = delaySeconds;
+        return req;
+    }
+}

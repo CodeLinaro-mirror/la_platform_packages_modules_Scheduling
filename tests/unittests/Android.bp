@@ -23,6 +23,7 @@ android_test {
     ],
     static_libs: [
         "service-scheduling",
+        "scheduling-non-exported-aconfig-flags-lib",
         "androidx.test.runner",
         "mockito-target-extended-minus-junit4",
         "truth",
