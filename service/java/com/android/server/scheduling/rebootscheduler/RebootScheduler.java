@@ -134,8 +134,18 @@ public class RebootScheduler {
     public void cancelReboot(RebootClientId clientId) {
         enforcePermissionsForRebootScheduling();
         // TODO(b/509458298): Implement caller validity checks
-        // TODO(b/504258919): Implement cancellation for scheduled reboot requests
-        Log.i(TAG, "cancelReboot was called by: " + clientId);
+
+        Log.i(TAG, "Client " + clientId + " is cancelling its request");
+        final long clientIdToken = Binder.clearCallingIdentity();
+        try {
+            synchronized (mRebootEvaluationSchedulingLock) {
+                // TODO(b/509471115): Persist request tracker new state if needed
+                mRequestTracker.removeRequest(clientId);
+                rescheduleNextRebootEvaluation();
+            }
+        } finally {
+            Binder.restoreCallingIdentity(clientIdToken);
+        }
     }
 
     @GuardedBy("mRebootEvaluationSchedulingLock")
@@ -147,6 +157,7 @@ public class RebootScheduler {
         cancelPreviousRebootEvaluation();
         mCurrentRebootGroup = null;
         if (rebootGroup == null) {
+            Log.i(TAG, "No window reboot request in pending, no reboot evaluation scheduled");
             return;
         }
 
