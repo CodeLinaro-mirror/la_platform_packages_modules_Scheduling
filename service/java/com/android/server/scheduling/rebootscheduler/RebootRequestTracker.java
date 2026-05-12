@@ -148,12 +148,19 @@ class RebootRequestTracker {
     }
 
     private static int compareImmediateRequests(RebootRequest r1, RebootRequest r2) {
-        return Long.compare(r1.timestampSeconds, r2.timestampSeconds);
+        if (r1.timestampSeconds == r2.timestampSeconds) {
+            return r1.clientId.equals(r2.clientId) ? 0 : -1;
+        }
+        return r1.timestampSeconds < r2.timestampSeconds ? -1 : 1;
     }
 
     private static int compareWindowRequests(RebootRequest r1, RebootRequest r2) {
-        return Long.compare(
-                RebootTimeUtils.computeMinTimestampSeconds(r1),
-                RebootTimeUtils.computeMinTimestampSeconds(r2));
+        long timestamp1 = RebootTimeUtils.computeMinTimestampSeconds(r1);
+        long timestamp2 = RebootTimeUtils.computeMinTimestampSeconds(r2);
+
+        if (timestamp1 == timestamp2) {
+            return r1.clientId.equals(r2.clientId) ? 0 : -1;
+        }
+        return timestamp1 < timestamp2 ? -1 : 1;
     }
 }

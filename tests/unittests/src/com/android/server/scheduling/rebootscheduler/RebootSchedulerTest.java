@@ -213,6 +213,56 @@ public class RebootSchedulerTest {
                         anyInt(), anyLong(), any(android.app.PendingIntent.class));
     }
 
+    @Test
+    public void cancelReboot_removesRequestAndCancelsAlarm() throws Exception {
+        RebootRequest request = createWindowRequest("com.pkg", 0);
+        mRebootScheduler.scheduleReboot(request);
+
+        mRebootScheduler.cancelReboot(request.clientId);
+
+        assertThat(mRequestTracker.getClientRequest(request.clientId)).isNull();
+        InOrder inOrder = inOrder(mAlarmManager);
+        inOrder.verify(mAlarmManager).cancel(any(android.app.PendingIntent.class));
+        inOrder.verify(mAlarmManager)
+                .setExactAndAllowWhileIdle(
+                        eq(AlarmManager.RTC_WAKEUP),
+                        anyLong(),
+                        any(android.app.PendingIntent.class));
+        inOrder.verify(mAlarmManager).cancel(any(android.app.PendingIntent.class));
+    }
+
+    @Test
+    public void cancelReboot_twoWindowRequestsOneCancelled_keepsOtherRequest() throws Exception {
+        RebootRequest request1 = createWindowRequest("com.pkg1", 0);
+        RebootRequest request2 = createWindowRequest("com.pkg2", 0);
+        mRebootScheduler.scheduleReboot(request1);
+        mRebootScheduler.scheduleReboot(request2);
+
+        mRebootScheduler.cancelReboot(request1.clientId);
+
+        assertThat(mRequestTracker.getClientRequest(request1.clientId)).isNull();
+        assertThat(mRequestTracker.getClientRequest(request2.clientId)).isEqualTo(request2);
+        InOrder inOrder = inOrder(mAlarmManager);
+        inOrder.verify(mAlarmManager).cancel(any(android.app.PendingIntent.class));
+        inOrder.verify(mAlarmManager)
+                .setExactAndAllowWhileIdle(
+                        eq(AlarmManager.RTC_WAKEUP),
+                        anyLong(),
+                        any(android.app.PendingIntent.class));
+        inOrder.verify(mAlarmManager).cancel(any(android.app.PendingIntent.class));
+        inOrder.verify(mAlarmManager)
+                .setExactAndAllowWhileIdle(
+                        eq(AlarmManager.RTC_WAKEUP),
+                        anyLong(),
+                        any(android.app.PendingIntent.class));
+        inOrder.verify(mAlarmManager).cancel(any(android.app.PendingIntent.class));
+        inOrder.verify(mAlarmManager)
+                .setExactAndAllowWhileIdle(
+                        eq(AlarmManager.RTC_WAKEUP),
+                        anyLong(),
+                        any(android.app.PendingIntent.class));
+    }
+
     private static RebootClientId createClientId(String packageName) {
         RebootClientId id = new RebootClientId();
         id.packageName = packageName;
