@@ -15,33 +15,240 @@
  */
 package com.android.server.scheduling.rebootscheduler;
 
+import android.annotation.Nullable;
+import android.annotation.RequiresFlag;
+import android.app.AlarmManager;
+import android.app.PendingIntent;
+import android.content.BroadcastReceiver;
 import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.pm.PackageManager;
+import android.os.Binder;
+import android.os.RecoverySystem;
 import android.scheduling.RebootClientId;
 import android.scheduling.RebootRequest;
 import android.util.Log;
-import android.annotation.RequiresFlag;
 
+import com.android.internal.annotations.GuardedBy;
+import com.android.internal.annotations.VisibleForTesting;
 import com.android.scheduling.flags.Flags;
 
+import java.io.IOException;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.LocalTime;
+import java.time.ZoneId;
+import java.util.concurrent.Executor;
+import java.util.concurrent.Executors;
+
+/**
+ * Manages the scheduling and execution of system reboots.
+ *
+ * <p>This class contains the main implementation of the reboot scheduling service. It orchestrates
+ * the overall reboot process by maintaining the state of all active reboot requests and scheduling
+ * reboots to occur at an optimal time within the configured reboot window.
+ */
 @RequiresFlag(Flags.FLAG_ENABLE_REBOOT_SCHEDULER_INTERNAL_IMPLEMENTATION)
 public class RebootScheduler {
     private static String TAG = "RebootScheduler";
 
+    private static final int DEFAULT_REBOOT_WINDOW_START_HOUR = 2;
+    private static final int DEFAULT_REBOOT_WINDOW_END_HOUR = 4;
+    private static final Duration REBOOT_RETRIAL_TIMEOUT = Duration.ofMinutes(30);
+
+    private static final String ACTION_REBOOT_EVALUATION =
+            "com.android.server.scheduling.rebootscheduler.action.REBOOT_EVALUATION";
+
     private Context mContext;
+    private AlarmManager mAlarmManager;
+
+    @GuardedBy("mRebootEvaluationSchedulingLock")
+    private RebootRequestTracker mRequestTracker;
+
+    @GuardedBy("mRebootEvaluationSchedulingLock")
+    private @Nullable Instant mMinimumRebootTime = null;
+
+    @GuardedBy("mRebootEvaluationSchedulingLock")
+    private @Nullable RebootWindowGroup mCurrentRebootGroup = null;
+
+    private final RebootWindow mRebootWindow;
+
+    private Executor mRebootEvaluationExecutor;
+    private final Object mRebootEvaluationSchedulingLock = new Object();
 
     public RebootScheduler(Context context) {
-        mContext = context;
+        this(
+                context,
+                new RebootWindow(
+                        LocalTime.of(DEFAULT_REBOOT_WINDOW_START_HOUR, 0),
+                        LocalTime.of(DEFAULT_REBOOT_WINDOW_END_HOUR, 0)),
+                new RebootRequestTracker(),
+                Executors.newSingleThreadExecutor());
     }
 
+    @VisibleForTesting
+    RebootScheduler(
+            Context context,
+            RebootWindow defaultRebootWindow,
+            RebootRequestTracker requestsTracker,
+            Executor rebootEvaluationExecutor) {
+
+        mContext = context;
+        mAlarmManager = context.getSystemService(AlarmManager.class);
+        mRebootWindow = defaultRebootWindow;
+        mRequestTracker = requestsTracker;
+        mRebootEvaluationExecutor = rebootEvaluationExecutor;
+
+        registerRebootEvaluationReceiver();
+    }
+
+    /**
+     * Schedules a new reboot request or overrides an existing one for the same client.
+     *
+     * @param request the {@link RebootRequest} containing the client's reboot preferences
+     */
     public void scheduleReboot(RebootRequest request) {
         enforcePermissionsForRebootScheduling();
-        Log.i(TAG, "scheduleReboot was called: " + request);
+        // TODO(b/509458298): Implement caller validity checks
+        /* The timestamp is set on the system service side, any value written on the client will be
+        ignored and overridden. */
+        request.timestampSeconds = getCurrentTimestampSeconds();
+        final long clientIdToken = Binder.clearCallingIdentity();
+        try {
+            synchronized (mRebootEvaluationSchedulingLock) {
+                 // TODO(b/509471115): Persist request tracker new state if needed
+                mRequestTracker.addRequest(request);
+                rescheduleNextRebootEvaluation();
+            }
+        } finally {
+            Binder.restoreCallingIdentity(clientIdToken);
+        }
     }
 
+    /**
+     * Cancels an active reboot request for a specific client.
+     *
+     * @param clientId the identifier of the client whose request should be cancelled
+     */
     public void cancelReboot(RebootClientId clientId) {
         enforcePermissionsForRebootScheduling();
+        // TODO(b/509458298): Implement caller validity checks
+        // TODO(b/504258919): Implement cancellation for scheduled reboot requests
         Log.i(TAG, "cancelReboot was called by: " + clientId);
+    }
+
+    @GuardedBy("mRebootEvaluationSchedulingLock")
+    private void rescheduleNextRebootEvaluation() {
+        RebootWindowGroup rebootGroup =
+                mRequestTracker.findEarliestRebootWindowGroup(
+                        mRebootWindow, getDeviceCurrentZoneId(), getMinimumRebootTime());
+
+        cancelPreviousRebootEvaluation();
+        mCurrentRebootGroup = null;
+        if (rebootGroup == null) {
+            return;
+        }
+
+        try {
+            RecoverySystem.prepareForUnattendedUpdate(mContext, "", null);
+        } catch (IOException exception) {
+            // TODO(b/509477647): Refine error handling for unattended reboot capturing
+            Log.e(TAG, "Failed to prepare for unattended reboot", exception);
+            return;
+        }
+
+        mCurrentRebootGroup = rebootGroup;
+        // TODO(b/509476399): Add fuzzing for reboot time
+        long evaluationTimeMillis = rebootGroup.getTimeInterval().getStartTime().toEpochMilli();
+        Log.i(TAG, "Scheduling reboot for " + evaluationTimeMillis + " UTC time");
+        scheduleRebootEvaluationAt(evaluationTimeMillis);
+    }
+
+    private void onRebootEvaluation() {
+        LocalTime currentLocalTime = getCurrentLocalTime();
+        // TODO(b/509440921): Integrate reboot conditions checks
+        if (!RebootTimeUtils.isTimeInRebootWindow(currentLocalTime, mRebootWindow)) {
+            synchronized (mRebootEvaluationSchedulingLock) {
+                rescheduleNextRebootEvaluation();
+            }
+            return;
+        }
+
+        // TODO(b/509465249): Inform clients about the reboot that is in progress
+        // TODO(b/509467883): Add reboot timer dialogue awaiting logic
+        boolean rebootSucceeded = performReboot();
+        if (rebootSucceeded) {
+            return;
+        }
+
+        // TODO(b/509476410): Refine retrial logic for failed reboots
+        synchronized (mRebootEvaluationSchedulingLock) {
+            setMinimumRebootTime(Instant.now().plus(REBOOT_RETRIAL_TIMEOUT));
+            rescheduleNextRebootEvaluation();
+        }
+    }
+
+    private boolean performReboot() {
+        // TODO: Add support for requests that use regular reboots instead of RoR
+        return performResumeOnReboot();
+    }
+
+    private boolean performResumeOnReboot() {
+        Log.i(TAG, "Performing resume on reboot...");
+        try {
+            // TODO: Add handling for cases where a client may have switched the A/B slots
+            RecoverySystem.rebootAndApply(mContext, "Reboot performed by RebootScheduler", false);
+        } catch (IOException exception) {
+            Log.e(TAG, "Failed to reboot using Resume on Reboot", exception);
+            return false;
+        }
+        return true;
+    }
+
+    @GuardedBy("mRebootEvaluationSchedulingLock")
+    private void setMinimumRebootTime(@Nullable Instant minimumRebootTime) {
+        mMinimumRebootTime = minimumRebootTime;
+    }
+
+    @GuardedBy("mRebootEvaluationSchedulingLock")
+    private Instant getMinimumRebootTime() {
+        Instant minimumRebootTime = Instant.now();
+        if (mMinimumRebootTime != null && mMinimumRebootTime.isAfter(minimumRebootTime)) {
+            minimumRebootTime = mMinimumRebootTime;
+        }
+        return minimumRebootTime;
+    }
+
+    @GuardedBy("mRebootEvaluationSchedulingLock")
+    private void scheduleRebootEvaluationAt(long timestampMillis) {
+        mAlarmManager.setExactAndAllowWhileIdle(
+                AlarmManager.RTC_WAKEUP, timestampMillis, createRebootEvaluationPendingIntent());
+    }
+
+    @GuardedBy("mRebootEvaluationSchedulingLock")
+    private void cancelPreviousRebootEvaluation() {
+        mAlarmManager.cancel(createRebootEvaluationPendingIntent());
+    }
+
+    private void registerRebootEvaluationReceiver() {
+        BroadcastReceiver receiver =
+                new BroadcastReceiver() {
+                    @Override
+                    public void onReceive(Context context, Intent intent) {
+                        mRebootEvaluationExecutor.execute(RebootScheduler.this::onRebootEvaluation);
+                    }
+                };
+        mContext.registerReceiver(
+                receiver,
+                new IntentFilter(ACTION_REBOOT_EVALUATION),
+                Context.RECEIVER_NOT_EXPORTED);
+    }
+
+    private PendingIntent createRebootEvaluationPendingIntent() {
+        Intent intent = new Intent(ACTION_REBOOT_EVALUATION);
+        intent.setPackage(mContext.getPackageName());
+        return PendingIntent.getBroadcast(mContext, 0, intent, PendingIntent.FLAG_IMMUTABLE);
     }
 
     private void enforcePermissionsForRebootScheduling() {
@@ -52,5 +259,17 @@ public class RebootScheduler {
                             + android.Manifest.permission.REBOOT
                             + " for scheduling a reboot.");
         }
+    }
+
+    private static long getCurrentTimestampSeconds() {
+        return System.currentTimeMillis() / 1000;
+    }
+
+    private static LocalTime getCurrentLocalTime() {
+        return Instant.now().atZone(getDeviceCurrentZoneId()).toLocalTime();
+    }
+
+    private static ZoneId getDeviceCurrentZoneId() {
+        return ZoneId.systemDefault();
     }
 }
