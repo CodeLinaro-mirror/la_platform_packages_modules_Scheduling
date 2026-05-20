@@ -61,7 +61,15 @@ public class Engine {
      *
      * @param request The reboot request to monitor.
      */
-    public void monitorRequest(RebootRequest request) {
+    public void startRequestMonitoring(RebootRequest request) {
+    }
+
+    /**
+     * Stops monitoring a {@link RebootRequestMode#IMMEDIATE_WHEN_READY} request.
+     *
+     * @param request The reboot request to stop monitoring.
+     */
+    public void stopRequestMonitoring(RebootRequest request) {
     }
 
     /**
