@@ -16,12 +16,19 @@
 package com.android.server.scheduling.rebootscheduler.condition;
 
 import android.annotation.RequiresFlag;
+import android.content.BroadcastReceiver;
+import android.content.Context;
+import android.content.Intent;
 import android.scheduling.RebootRequest;
 import android.scheduling.RebootRequestMode;
 
+import android.util.ArraySet;
+
+import com.android.internal.annotations.VisibleForTesting;
 import com.android.scheduling.flags.Flags;
 
 import java.util.List;
+import java.util.Set;
 
 /**
  * Engine class used by the RebootScheduler to evaluate reboot conditions and monitor requests.
@@ -40,8 +47,43 @@ public class Engine {
      */
     private final RequestsMonitorCallback mCallback;
 
-    public Engine(RequestsMonitorCallback callback) {
+    /**
+     * Set of conditions that must be met for a reboot to occur, regardless of the request options.
+     */
+    final Set<Condition> mMandatoryConditions = new ArraySet<>();
+
+    /**
+     * Set of conditions that client requests can configure to ensure the system is
+     * in the correct state for a reboot to occur.
+     */
+    @VisibleForTesting
+    final Set<Condition> mConfigurableConditions = new ArraySet<>();
+
+    /**
+     * Broadcast receiver to update the state of the conditions when an intent is received.
+     */
+    @VisibleForTesting
+    final BroadcastReceiver mConditionReceiver = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            String action = intent.getAction();
+            if (action == null) return;
+            for (Condition condition : mMandatoryConditions) {
+                if (condition.getIntentActions().contains(action)) {
+                    condition.updateState(intent);
+                }
+            }
+            for (Condition condition : mConfigurableConditions) {
+                if (condition.getIntentActions().contains(action)) {
+                    condition.updateState(intent);
+                }
+            }
+        }
+    };
+
+    public Engine(Context context, RequestsMonitorCallback callback) {
         this.mCallback = callback;
+        mConfigurableConditions.add(ChargingRequiredCondition.create(context));
     }
 
     /**
