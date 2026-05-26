@@ -19,9 +19,14 @@ package com.android.server.scheduling.rebootscheduler.condition;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import android.content.Context;
+import android.scheduling.RebootClientId;
+import android.scheduling.RebootRequest;
+import android.scheduling.RebootRequestConditions;
 import android.content.Intent;
 import android.os.BatteryManager;
 
@@ -49,8 +54,10 @@ public class EngineTest {
     @Test
     public void testConditionReceiver_updatesMatchingCondition() {
         TestCondition condition = new TestCondition("TEST_ACTION");
-        mEngine.mConfigurableConditions.clear();
-        mEngine.mConfigurableConditions.add(condition);
+        synchronized (mEngine.mLock) {
+            mEngine.mConfigurableConditions.clear();
+            mEngine.mConfigurableConditions.put("TEST_CONDITION", condition);
+        }
 
         Intent intent = new Intent("TEST_ACTION");
         mEngine.mConditionReceiver.onReceive(mContext, intent);
@@ -61,8 +68,10 @@ public class EngineTest {
     @Test
     public void testConditionReceiver_ignoresNonMatchingAction() {
         TestCondition condition = new TestCondition("TEST_ACTION");
-        mEngine.mConfigurableConditions.clear();
-        mEngine.mConfigurableConditions.add(condition);
+        synchronized (mEngine.mLock) {
+            mEngine.mConfigurableConditions.clear();
+            mEngine.mConfigurableConditions.put("TEST_CONDITION", condition);
+        }
 
         Intent intent = new Intent("UNRELATED_ACTION");
         mEngine.mConditionReceiver.onReceive(mContext, intent);
@@ -74,12 +83,10 @@ public class EngineTest {
     @Test
     public void testBatteryConditionUpdated() {
         // Engine should be initialized with ChargingRequiredCondition by default
-        Condition batteryCondition = null;
-        for (Condition condition : mEngine.mConfigurableConditions) {
-            if (condition instanceof ChargingRequiredCondition) {
-                batteryCondition = condition;
-                break;
-            }
+        Condition batteryCondition;
+        synchronized (mEngine.mLock) {
+            batteryCondition = mEngine.mConfigurableConditions.
+                get(ChargingRequiredCondition.ID);
         }
         assertTrue("ChargingRequiredCondition should be registered", batteryCondition != null);
         assertFalse("Charging condition should not be met initially", batteryCondition.isMet());
@@ -100,18 +107,195 @@ public class EngineTest {
 
         Engine engine = new Engine(mockContext, requests -> {});
 
-        Condition batteryCondition = null;
-        for (Condition condition : engine.mConfigurableConditions) {
-            if (condition instanceof ChargingRequiredCondition) {
-                batteryCondition = condition;
-                break;
-            }
+        Condition batteryCondition;
+        synchronized (engine.mLock) {
+            batteryCondition = engine.mConfigurableConditions.
+                get(ChargingRequiredCondition.ID);
         }
         assertTrue("ChargingRequiredCondition should be registered", batteryCondition != null);
         assertTrue(
             "Charging condition should be met initially based on BatteryManager",
             batteryCondition.isMet());
     }
+
+    @Test
+    public void testStartRequestMonitoring_addsRequest() {
+        RebootRequest request = new RebootRequest();
+        RebootClientId clientId = new RebootClientId();
+        clientId.packageName = "test.package";
+        request.clientId = clientId;
+
+        mEngine.startRequestMonitoring(request);
+
+        synchronized (mEngine.mLock) {
+            assertTrue(
+                    "Request should be monitored after startRequestMonitoring",
+                    mEngine.mMonitoredRequests.contains(request));
+        }
+    }
+
+    @Test
+    public void testStopRequestMonitoring_removesRequest() {
+        RebootRequest request = new RebootRequest();
+        RebootClientId clientId = new RebootClientId();
+        clientId.packageName = "test.package";
+        request.clientId = clientId;
+
+        mEngine.startRequestMonitoring(request);
+        mEngine.stopRequestMonitoring(request);
+
+        synchronized (mEngine.mLock) {
+            assertFalse(
+                    "Request should not be monitored after stopRequestMonitoring",
+                    mEngine.mMonitoredRequests.contains(request));
+        }
+    }
+
+    @Test
+    public void testStopRequestMonitoring_removesRequestByClientIdEquality() {
+        RebootRequest request1 = new RebootRequest();
+        RebootClientId clientId = new RebootClientId();
+        clientId.packageName = "test.package";
+        clientId.uid = 1001;
+        request1.clientId = clientId;
+
+        // Create a distinct request object but with equivalent clientId fields
+        RebootRequest request2 = new RebootRequest();
+        RebootClientId equivalentClientId = new RebootClientId();
+        equivalentClientId.packageName = "test.package";
+        equivalentClientId.uid = 1001;
+        request2.clientId = equivalentClientId;
+
+        mEngine.startRequestMonitoring(request1);
+        mEngine.stopRequestMonitoring(request2);
+
+        synchronized (mEngine.mLock) {
+            assertFalse(
+                    "Request should not be monitored when stopped using equivalent clientId",
+                    mEngine.mMonitoredRequests.contains(request1));
+        }
+    }
+
+    @Test
+    public void testEvaluateRequests_returnsEarlyWhenMandatoryConditionNotMet() {
+        Engine.RequestsMonitorCallback callback = mock(Engine.RequestsMonitorCallback.class);
+        Engine engine = new Engine(mContext, callback);
+
+        TestCondition mandatoryCondition = new TestCondition("MANDATORY_ACTION") {
+            @Override
+            public boolean isMet() {
+                return false;
+            }
+        };
+        synchronized (engine.mLock) {
+            engine.mMandatoryConditions.add(mandatoryCondition);
+        }
+
+        RebootRequest request = new RebootRequest();
+        RebootClientId clientId = new RebootClientId();
+        clientId.packageName = "test.package";
+        request.clientId = clientId;
+
+        engine.startRequestMonitoring(request);
+
+        verifyNoInteractions(callback);
+    }
+
+    @Test
+    public void testEvaluateRequests_notifiesCallbackWhenMandatoryConditionsMet() {
+        Engine.RequestsMonitorCallback callback = mock(Engine.RequestsMonitorCallback.class);
+        Engine engine = new Engine(mContext, callback);
+
+        // Mandatory condition returns true (is met)
+        TestCondition mandatoryCondition = new TestCondition("MANDATORY_ACTION") {
+            @Override
+            public boolean isMet() {
+                return true;
+            }
+        };
+
+        // Create a request with a clientId
+        RebootRequest request = new RebootRequest();
+        RebootClientId clientId = new RebootClientId();
+        clientId.packageName = "test.package";
+        request.clientId = clientId;
+
+        // Add the mandatory condition to the engine and start monitoring the request
+        synchronized (engine.mLock) {
+            engine.mMandatoryConditions.add(mandatoryCondition);
+        }
+        engine.startRequestMonitoring(request);
+
+        // Verify callback is triggered with the registered monitored requests
+        verify(callback).onRebootReady(List.of(request));
+    }
+
+    @Test
+    public void testIsRequestSatisfied_returnsTrueWhenNoConditionsRequested() {
+        RebootRequest request = new RebootRequest();
+        request.conditions = null;
+
+        synchronized (mEngine.mLock) {
+            assertTrue("Request with null conditions should satisfy conditions",
+                    mEngine.isRequestSatisfied(request));
+        }
+    }
+
+    @Test
+    public void testIsRequestSatisfied_returnsTrueWhenChargingRequiredAndChargingStateIsMet() {
+        RebootRequest request = new RebootRequest();
+        RebootRequestConditions conditions = new RebootRequestConditions();
+        conditions.isChargingRequired = true;
+        request.conditions = conditions;
+
+        // Mark charging condition as met
+        Intent intent = new Intent(Intent.ACTION_POWER_CONNECTED);
+        mEngine.mConditionReceiver.onReceive(mContext, intent);
+
+        synchronized (mEngine.mLock) {
+            assertTrue("Request should satisfy conditions when charging is required and met",
+                    mEngine.isRequestSatisfied(request));
+        }
+    }
+
+    @Test
+    public void testIsRequestSatisfied_returnsFalseWhenChargingRequiredAndChargingStateIsNotMet() {
+        RebootRequest request = new RebootRequest();
+        RebootRequestConditions conditions = new RebootRequestConditions();
+        conditions.isChargingRequired = true;
+        request.conditions = conditions;
+
+        // Mark charging condition as NOT met
+        Intent intent = new Intent(Intent.ACTION_POWER_DISCONNECTED);
+        mEngine.mConditionReceiver.onReceive(mContext, intent);
+
+        synchronized (mEngine.mLock) {
+            assertFalse("Request should not satisfy conditions when charging is required but not met",
+                    mEngine.isRequestSatisfied(request));
+        }
+    }
+
+    @Test
+    public void testEvaluateRebootRequests_filtersOutMonitoredRequestsWithUnmetConfigurableConditions() {
+        Engine.RequestsMonitorCallback callback = mock(Engine.RequestsMonitorCallback.class);
+        Engine engine = new Engine(mContext, callback);
+
+        RebootRequest request = new RebootRequest();
+        RebootClientId clientId = new RebootClientId();
+        clientId.packageName = "test.package";
+        request.clientId = clientId;
+
+        RebootRequestConditions conditions = new RebootRequestConditions();
+        conditions.isChargingRequired = true;
+        request.conditions = conditions;
+
+        // Charging is initially not met in test setUp (mBatteryManager isCharging returning false)
+        engine.startRequestMonitoring(request);
+
+        // Verify callback is not triggered since charging condition is not met
+        verifyNoInteractions(callback);
+    }
+
 
     static class TestCondition implements Condition {
         private final String mAction;

@@ -22,12 +22,16 @@ import android.content.Intent;
 import android.scheduling.RebootRequest;
 import android.scheduling.RebootRequestMode;
 
+import android.util.ArrayMap;
 import android.util.ArraySet;
 
+import com.android.internal.annotations.GuardedBy;
 import com.android.internal.annotations.VisibleForTesting;
 import com.android.scheduling.flags.Flags;
 
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 /**
@@ -40,24 +44,42 @@ import java.util.Set;
  */
 @RequiresFlag(Flags.FLAG_ENABLE_REBOOT_SCHEDULER_INTERNAL_IMPLEMENTATION)
 public class Engine {
-
     /**
      * Callback to notify the scheduler when a reboot is ready to be executed
      * for a list of requests.
      */
     private final RequestsMonitorCallback mCallback;
 
+    @VisibleForTesting
+    final Object mLock = new Object();
+
+    /**
+     * Set of requests that are being monitored by the engine for
+     * {@link RebootRequestMode#IMMEDIATE_WHEN_READY} reboots.
+     */
+    @VisibleForTesting
+    @GuardedBy("mLock")
+    final Set<RebootRequest> mMonitoredRequests = new ArraySet<>();
+
     /**
      * Set of conditions that must be met for a reboot to occur, regardless of the request options.
+     * These conditions will be evaluated first when checking if a reboot can occur. Failure to
+     * satisfy any mandatory condition will result in early return, avoiding unnecessary
+     * evaluation of configurable conditions or monitored requests.
      */
+    @VisibleForTesting
+    @GuardedBy("mLock")
     final Set<Condition> mMandatoryConditions = new ArraySet<>();
 
     /**
      * Set of conditions that client requests can configure to ensure the system is
-     * in the correct state for a reboot to occur.
+     * in the correct state for a reboot to occur. We use a map to allow for efficient lookup of
+     * conditions by ID and we check against these conditions during request evaluation, based on
+     * the request's RebootRequestConditions.
      */
     @VisibleForTesting
-    final Set<Condition> mConfigurableConditions = new ArraySet<>();
+    @GuardedBy("mLock")
+    final Map<String, Condition> mConfigurableConditions = new ArrayMap<>();
 
     /**
      * Broadcast receiver to update the state of the conditions when an intent is received.
@@ -68,22 +90,27 @@ public class Engine {
         public void onReceive(Context context, Intent intent) {
             String action = intent.getAction();
             if (action == null) return;
-            for (Condition condition : mMandatoryConditions) {
-                if (condition.getIntentActions().contains(action)) {
-                    condition.updateState(intent);
+            synchronized (mLock) {
+                for (Condition condition : mMandatoryConditions) {
+                    if (condition.getIntentActions().contains(action)) {
+                        condition.updateState(intent);
+                    }
                 }
-            }
-            for (Condition condition : mConfigurableConditions) {
-                if (condition.getIntentActions().contains(action)) {
-                    condition.updateState(intent);
+                for (Condition condition : mConfigurableConditions.values()) {
+                    if (condition.getIntentActions().contains(action)) {
+                        condition.updateState(intent);
+                    }
                 }
+                evaluateRebootRequests();
             }
         }
     };
 
     public Engine(Context context, RequestsMonitorCallback callback) {
         this.mCallback = callback;
-        mConfigurableConditions.add(ChargingRequiredCondition.create(context));
+        mConfigurableConditions.put(
+                ChargingRequiredCondition.ID,
+                ChargingRequiredCondition.create(context));
     }
 
     /**
@@ -104,6 +131,10 @@ public class Engine {
      * @param request The reboot request to monitor.
      */
     public void startRequestMonitoring(RebootRequest request) {
+        synchronized (mLock) {
+            mMonitoredRequests.add(request);
+            evaluateRebootRequests();
+        }
     }
 
     /**
@@ -112,6 +143,13 @@ public class Engine {
      * @param request The reboot request to stop monitoring.
      */
     public void stopRequestMonitoring(RebootRequest request) {
+        if (request == null || request.clientId == null) {
+            return;
+        }
+        synchronized (mLock) {
+            mMonitoredRequests.removeIf(
+                    r -> r.clientId != null && r.clientId.equals(request.clientId));
+        }
     }
 
     /**
@@ -121,7 +159,57 @@ public class Engine {
      * @return true if all conditions in the list are satisfied, false otherwise.
      */
     public boolean evaluateConditions(List<Condition> conditions) {
-        return false;
+        if (conditions == null) return false;
+        for (Condition condition : conditions) {
+            if (!condition.isMet()) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * Evaluates active monitored requests against reboot conditions.
+     */
+    @GuardedBy("mLock")
+    private void evaluateRebootRequests() {
+        List<RebootRequest> requestsToNotify = null;
+        for (Condition condition : mMandatoryConditions) {
+            if (!condition.isMet()) {
+                return;
+            }
+        }
+        for (RebootRequest request : mMonitoredRequests) {
+            if (isRequestSatisfied(request)) {
+                if (requestsToNotify == null) {
+                    requestsToNotify = new ArrayList<>();
+                }
+                requestsToNotify.add(request);
+            }
+        }
+        if (requestsToNotify != null) {
+            mCallback.onRebootReady(requestsToNotify);
+        }
+    }
+
+    @VisibleForTesting
+    @GuardedBy("mLock")
+    boolean isRequestSatisfied(RebootRequest request) {
+        if (request == null) {
+            return false;
+        }
+        if (request.conditions == null) {
+            return true;
+        }
+
+        if (request.conditions.isChargingRequired) {
+            Condition condition = mConfigurableConditions.get(ChargingRequiredCondition.ID);
+            if (condition == null || !condition.isMet()) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /** Callback interface to notify when a reboot can be performed for a list of requests. */

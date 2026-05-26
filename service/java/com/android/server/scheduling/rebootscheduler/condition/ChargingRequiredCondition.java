@@ -28,6 +28,9 @@ import java.util.List;
 @RequiresFlag(Flags.FLAG_ENABLE_REBOOT_SCHEDULER_INTERNAL_IMPLEMENTATION)
 public class ChargingRequiredCondition implements Condition {
 
+    /** The unique identifier for this condition. */
+    public static final String ID = "ChargingRequiredCondition";
+
     private boolean mIsCharging;
 
     private ChargingRequiredCondition(boolean initialChargingState) {

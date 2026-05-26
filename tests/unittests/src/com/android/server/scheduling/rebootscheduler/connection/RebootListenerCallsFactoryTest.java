@@ -223,9 +223,7 @@ public class RebootListenerCallsFactoryTest {
                     latch.countDown();
                 });
         verify(mContext).bindService(any(), connectionCaptor.capture(), anyInt());
-        connectionCaptor
-                .getValue()
-                .onServiceConnected(TEST_COMPONENT, mBinder);
+        connectionCaptor.getValue().onServiceConnected(TEST_COMPONENT, mBinder);
 
         assertThat(latch.await(5, TimeUnit.SECONDS)).isTrue();
         assertThat(failureRef.get()).isEqualTo(OneShotServiceCall.FAILURE_TYPE_NONE);
@@ -264,9 +262,7 @@ public class RebootListenerCallsFactoryTest {
         ArgumentCaptor<ServiceConnection> connectionCaptor =
                 ArgumentCaptor.forClass(ServiceConnection.class);
         verify(mContext).bindService(any(), connectionCaptor.capture(), anyInt());
-        connectionCaptor
-                .getValue()
-                .onServiceConnected(TEST_COMPONENT, mBinder);
+        connectionCaptor.getValue().onServiceConnected(TEST_COMPONENT, mBinder);
 
         assertThat(latch.await(5, TimeUnit.SECONDS)).isTrue();
         assertThat(failureRef.get()).isEqualTo(OneShotServiceCall.FAILURE_TYPE_NONE);

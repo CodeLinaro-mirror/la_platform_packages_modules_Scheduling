@@ -90,4 +90,29 @@ public class ChargingRequiredConditionTest {
         mCondition.updateState(unrelatedIntent);
         assertFalse("Condition should not be met for unrelated intents", mCondition.isMet());
     }
+
+    @Test
+    public void testInitialState_nullBatteryManager() {
+        // Verifies correct behavior when BatteryManager is unavailable.
+        // Scenario: getSystemService returns null.
+        // Expected outcome: The condition is created successfully and defaults to not met (false).
+        when(mContext.getSystemService(BatteryManager.class)).thenReturn(null);
+
+        ChargingRequiredCondition condition = ChargingRequiredCondition.create(mContext);
+
+        assertFalse("Condition should not be met if BatteryManager is unavailable",
+            condition.isMet());
+    }
+
+    @Test
+    public void testUpdateState_NullAction() {
+        // Verifies that an Intent with a null action is handled gracefully.
+        // Scenario: An Intent without an action is passed to updateState.
+        // Expected outcome: No NullPointerException is thrown, and the state remains unchanged.
+        Intent nullActionIntent = new Intent(); // Action is null by default
+
+        mCondition.updateState(nullActionIntent);
+
+        assertFalse("Condition should remain unmet for null action intents", mCondition.isMet());
+    }
 }
