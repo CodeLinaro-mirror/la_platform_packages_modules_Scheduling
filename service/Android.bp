@@ -63,6 +63,7 @@ java_library {
     static_libs: [
         "modules-utils-handlerexecutor",
         "modules-utils-locallog",
+        "modules-utils-preconditions",
         "modules-utils-shell-command-handler",
         "scheduling-statsd",
         "scheduling-non-exported-aconfig-flags-lib",

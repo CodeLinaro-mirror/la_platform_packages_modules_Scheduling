@@ -31,6 +31,7 @@ import android.scheduling.RebootRequestMechanism;
 import android.util.Log;
 
 import com.android.internal.annotations.VisibleForTesting;
+import com.android.internal.util.Preconditions;
 import com.android.scheduling.flags.Flags;
 import com.android.server.scheduling.rebootscheduler.connection.OneShotServiceCall;
 import com.android.server.scheduling.rebootscheduler.connection.RebootListenerCallsFactory;
@@ -40,7 +41,7 @@ import com.android.server.scheduling.rebootscheduler.connection.SequentialServic
 import java.io.IOException;
 import java.lang.annotation.Retention;
 import java.util.List;
-import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.stream.Collectors;
 
 /**
@@ -50,6 +51,10 @@ import java.util.stream.Collectors;
  * conditions, notifying clients about the upcoming reboot, waiting for user confirmation (if
  * applicable), and finally triggering the actual reboot mechanism (e.g., regular reboot or
  * resume-on-reboot).
+ *
+ * <p>During the reboot evaluation a partial wake lock will be kept. If the evaluation fails, {@link
+ * Callback#onRebootFailed} will be called on the main thread. The wake lock will be released once
+ * {@code onRebootFailed} finishes.
  */
 @RequiresFlag(Flags.FLAG_ENABLE_REBOOT_SCHEDULER_INTERNAL_IMPLEMENTATION)
 final class RebootEvaluationCoordinator {
@@ -88,6 +93,9 @@ final class RebootEvaluationCoordinator {
         /**
          * Called when the reboot evaluation or execution fails.
          *
+         * <p>This method will be called on the main thread. The partial wake lock kept during the
+         * reboot evaluation will be released once this method finishes.
+         *
          * @param reason The reason for the failure.
          */
         void onRebootFailed(@FailureReason int reason);
@@ -115,9 +123,10 @@ final class RebootEvaluationCoordinator {
 
     private final Injector mInjector;
     private final Handler mHandler;
+    private @Nullable PowerManager.WakeLock mWakeLock = null;
     private final Callback mCallback;
 
-    private final AtomicInteger mState = new AtomicInteger(STATE_COMPLETED);
+    private final AtomicBoolean mExecuting = new AtomicBoolean(false);
     private @FailureReason int mFailureReason = FAILURE_REASON_NONE;
 
     private List<RebootRequest> mRequests;
@@ -127,9 +136,12 @@ final class RebootEvaluationCoordinator {
     /** Dependency injector to allow for easier testing by abstracting away system interactions. */
     static class Injector {
         private static final String REBOOT_REASON = "Reboot performed by RebootScheduler";
+        private static final String WAKE_LOCK_TAG = "RebootEvaluationCoordinator";
+        // TODO(b/514667814): Refine timeout value
+        private static final long WAKE_LOCK_TIMEOUT_MILLIS = 120_000;
 
-        private Context mContext;
-        private PowerManager mPowerManager;
+        private final Context mContext;
+        private final PowerManager mPowerManager;
 
         Injector(Context context) {
             mContext = context;
@@ -139,6 +151,16 @@ final class RebootEvaluationCoordinator {
         /** Returns the context associated with this injector. */
         Context getContext() {
             return mContext;
+        }
+
+        /** Creates a partial wake lock to keep the device awake during reboot evaluation. */
+        PowerManager.WakeLock createWakeLock() {
+            return mPowerManager.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, WAKE_LOCK_TAG);
+        }
+
+        /** Returns the maximum duration, in milliseconds, that the wake lock should be held. */
+        long getWakeLockTimeoutMillis() {
+            return WAKE_LOCK_TIMEOUT_MILLIS;
         }
 
         /**
@@ -189,9 +211,7 @@ final class RebootEvaluationCoordinator {
     }
 
     RebootEvaluationCoordinator(Context context, Handler handler, Callback callback) {
-        mInjector = new Injector(context);
-        mHandler = handler;
-        mCallback = callback;
+        this(new Injector(context), handler, callback);
     }
 
     @VisibleForTesting
@@ -209,16 +229,14 @@ final class RebootEvaluationCoordinator {
      * @throws IllegalArgumentException if {@link requests} are null or empty.
      */
     void launch(@NonNull List<RebootRequest> requests) {
-        if (mState.get() != STATE_COMPLETED) {
+        if (mExecuting.getAndSet(true)) {
             throw new IllegalStateException("RebootEvaluationCoordinator is already running");
         }
 
         if (requests == null || requests.isEmpty()) {
             throw new IllegalArgumentException("Passed requests are null or empty");
         }
-
-        mRequests = requests;
-        transitionToState(STATE_STARTUP);
+        handleStartup(requests);
     }
 
     /**
@@ -227,15 +245,16 @@ final class RebootEvaluationCoordinator {
      * @return true if currently executing, false otherwise.
      */
     boolean isExecuting() {
-        return mState.get() != STATE_COMPLETED;
+        return mExecuting.get();
     }
 
     private void transitionToState(@State int state) {
+        Preconditions.checkArgument(
+                state != STATE_STARTUP,
+                "Transitioning to startup state is allowed only on launching");
         mHandler.post(
                 () -> {
-                    mState.set(state);
                     switch (state) {
-                        case STATE_STARTUP -> handleStartup();
                         case STATE_CONDITION_CHECK -> handleConditionCheck();
                         case STATE_CLIENT_PREPARATION -> handleClientPreparation();
                         case STATE_DIALOG_AWAIT -> handleDialogAwait();
@@ -250,8 +269,10 @@ final class RebootEvaluationCoordinator {
         transitionToState(STATE_COMPLETED);
     }
 
-    private void handleStartup() {
-        // TODO(b/514251855): Acquire wake lock
+    private void handleStartup(List<RebootRequest> requests) {
+        getWakeLock().acquire(mInjector.getWakeLockTimeoutMillis());
+
+        mRequests = requests;
         mFailureReason = FAILURE_REASON_NONE;
         if (isAnyRegularRebootRequested()) {
             mSelectedRebootMechanism = RebootRequestMechanism.REGULAR_REBOOT;
@@ -344,8 +365,14 @@ final class RebootEvaluationCoordinator {
     }
 
     private void handleComplete() {
-        // TODO(b/514251855): Release wake lock
-        mCallback.onRebootFailed(mFailureReason);
+        try {
+            mCallback.onRebootFailed(mFailureReason);
+        } catch (Exception exception) {
+            Log.e(TAG, "Exception occurred while calling the reboot failed callback", exception);
+        } finally {
+            getWakeLock().release();
+            mExecuting.set(false);
+        }
     }
 
     private @FailureReason int performRegularReboot() {
@@ -364,6 +391,14 @@ final class RebootEvaluationCoordinator {
                 yield FAILURE_REASON_RESUME_ON_REBOOT_FAILED;
             }
         };
+    }
+
+    private PowerManager.WakeLock getWakeLock() {
+        if (mWakeLock == null) {
+            mWakeLock = mInjector.createWakeLock();
+            mWakeLock.setReferenceCounted(false);
+        }
+        return mWakeLock;
     }
 
     private List<OneShotServiceCall<IRebootSchedulerListener, PreparedRebootResult>>
