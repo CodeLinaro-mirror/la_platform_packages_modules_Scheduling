@@ -49,6 +49,11 @@ parcelable RebootRequest {
     long delaySeconds;
 
     /**
+     * Indicates whether a client should be notified before reboot process begins.
+     */
+    boolean requiresPreRebootNotification;
+
+    /**
      * The mechanism that will be used to perform the reboot.
      */
     RebootRequestMechanism mechanism;

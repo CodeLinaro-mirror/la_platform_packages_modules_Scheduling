@@ -29,6 +29,7 @@ import java.time.Instant;
 import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.TreeSet;
 
 /**
@@ -145,6 +146,15 @@ class RebootRequestTracker {
         }
 
         return new RebootWindowGroup(rebootInterval, requests);
+    }
+
+    /**
+     * Retrieves all active reboot requests.
+     *
+     * @return a list of all active {@link RebootRequest}s
+     */
+    List<RebootRequest> getAllRebootRequests() {
+        return new ArrayList<>(mClientRequests.values());
     }
 
     private static int compareImmediateRequests(RebootRequest r1, RebootRequest r2) {

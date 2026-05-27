@@ -38,7 +38,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 @RequiresFlag(Flags.FLAG_ENABLE_REBOOT_SCHEDULER_INTERNAL_IMPLEMENTATION)
 public class SequentialServiceCallExecutor<S, R> {
 
-    private final List<OneShotServiceCall<S, R>> mServiceCalls;
+    private final List<? extends OneShotServiceCall<S, R>> mServiceCalls;
     private final Callback<R> mCallback;
     private final AtomicBoolean mExecuted = new AtomicBoolean(false);
     private int mCurrentIndex = 0;
@@ -78,7 +78,8 @@ public class SequentialServiceCallExecutor<S, R> {
      * @param callback the callback to be notified of the sequence's outcome
      */
     public SequentialServiceCallExecutor(
-            @NonNull List<OneShotServiceCall<S, R>> serviceCalls, @NonNull Callback<R> callback) {
+            @NonNull List<? extends OneShotServiceCall<S, R>> serviceCalls,
+            @NonNull Callback<R> callback) {
         mServiceCalls = serviceCalls;
         mCallback = callback;
     }

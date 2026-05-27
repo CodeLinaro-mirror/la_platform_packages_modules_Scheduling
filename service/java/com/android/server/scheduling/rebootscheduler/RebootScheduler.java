@@ -25,6 +25,8 @@ import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.pm.PackageManager;
 import android.os.Binder;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.RecoverySystem;
 import android.scheduling.RebootClientId;
 import android.scheduling.RebootRequest;
@@ -39,8 +41,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalTime;
 import java.time.ZoneId;
-import java.util.concurrent.Executor;
-import java.util.concurrent.Executors;
+import java.util.List;
 
 /**
  * Manages the scheduling and execution of system reboots.
@@ -50,7 +51,7 @@ import java.util.concurrent.Executors;
  * reboots to occur at an optimal time within the configured reboot window.
  */
 @RequiresFlag(Flags.FLAG_ENABLE_REBOOT_SCHEDULER_INTERNAL_IMPLEMENTATION)
-public class RebootScheduler {
+public class RebootScheduler implements RebootEvaluationCoordinator.Callback {
     private static String TAG = "RebootScheduler";
 
     private static final int DEFAULT_REBOOT_WINDOW_START_HOUR = 2;
@@ -60,11 +61,12 @@ public class RebootScheduler {
     private static final String ACTION_REBOOT_EVALUATION =
             "com.android.server.scheduling.rebootscheduler.action.REBOOT_EVALUATION";
 
-    private Context mContext;
-    private AlarmManager mAlarmManager;
+    private final Context mContext;
+    private final AlarmManager mAlarmManager;
+    private final Handler mMainThreadHandler = new Handler(Looper.getMainLooper());
 
     @GuardedBy("mRebootEvaluationSchedulingLock")
-    private RebootRequestTracker mRequestTracker;
+    private final RebootRequestTracker mRequestTracker;
 
     @GuardedBy("mRebootEvaluationSchedulingLock")
     private @Nullable Instant mMinimumRebootTime = null;
@@ -72,9 +74,9 @@ public class RebootScheduler {
     @GuardedBy("mRebootEvaluationSchedulingLock")
     private @Nullable RebootWindowGroup mCurrentRebootGroup = null;
 
+    private final RebootEvaluationCoordinator mRebootCoordinator;
     private final RebootWindow mRebootWindow;
 
-    private Executor mRebootEvaluationExecutor;
     private final Object mRebootEvaluationSchedulingLock = new Object();
 
     public RebootScheduler(Context context) {
@@ -84,7 +86,7 @@ public class RebootScheduler {
                         LocalTime.of(DEFAULT_REBOOT_WINDOW_START_HOUR, 0),
                         LocalTime.of(DEFAULT_REBOOT_WINDOW_END_HOUR, 0)),
                 new RebootRequestTracker(),
-                Executors.newSingleThreadExecutor());
+                null);
     }
 
     @VisibleForTesting
@@ -92,13 +94,17 @@ public class RebootScheduler {
             Context context,
             RebootWindow defaultRebootWindow,
             RebootRequestTracker requestsTracker,
-            Executor rebootEvaluationExecutor) {
+            // TODO: Add an Injector class to avoid fixes like this for circular dependencies
+            @Nullable RebootEvaluationCoordinator rebootCoordinator) {
 
         mContext = context;
         mAlarmManager = context.getSystemService(AlarmManager.class);
         mRebootWindow = defaultRebootWindow;
+        mRebootCoordinator =
+                rebootCoordinator == null
+                        ? new RebootEvaluationCoordinator(context, mMainThreadHandler, this)
+                        : rebootCoordinator;
         mRequestTracker = requestsTracker;
-        mRebootEvaluationExecutor = rebootEvaluationExecutor;
 
         registerRebootEvaluationReceiver();
     }
@@ -117,7 +123,7 @@ public class RebootScheduler {
         final long clientIdToken = Binder.clearCallingIdentity();
         try {
             synchronized (mRebootEvaluationSchedulingLock) {
-                 // TODO(b/509471115): Persist request tracker new state if needed
+                // TODO(b/509471115): Persist request tracker new state if needed
                 mRequestTracker.addRequest(request);
                 rescheduleNextRebootEvaluation();
             }
@@ -178,43 +184,35 @@ public class RebootScheduler {
 
     private void onRebootEvaluation() {
         LocalTime currentLocalTime = getCurrentLocalTime();
-        // TODO(b/509440921): Integrate reboot conditions checks
         if (!RebootTimeUtils.isTimeInRebootWindow(currentLocalTime, mRebootWindow)) {
+            Log.w(TAG, "Reboot evaluation was triggered outside of the reboot window");
             synchronized (mRebootEvaluationSchedulingLock) {
                 rescheduleNextRebootEvaluation();
             }
             return;
         }
 
-        // TODO(b/509465249): Inform clients about the reboot that is in progress
-        // TODO(b/509467883): Add reboot timer dialogue awaiting logic
-        boolean rebootSucceeded = performReboot();
-        if (rebootSucceeded) {
-            return;
-        }
-
-        // TODO(b/509476410): Refine retrial logic for failed reboots
-        synchronized (mRebootEvaluationSchedulingLock) {
-            setMinimumRebootTime(Instant.now().plus(REBOOT_RETRIAL_TIMEOUT));
-            rescheduleNextRebootEvaluation();
-        }
-    }
-
-    private boolean performReboot() {
-        // TODO: Add support for requests that use regular reboots instead of RoR
-        return performResumeOnReboot();
-    }
-
-    private boolean performResumeOnReboot() {
-        Log.i(TAG, "Performing resume on reboot...");
         try {
-            // TODO: Add handling for cases where a client may have switched the A/B slots
-            RecoverySystem.rebootAndApply(mContext, "Reboot performed by RebootScheduler", false);
-        } catch (IOException exception) {
-            Log.e(TAG, "Failed to reboot using Resume on Reboot", exception);
-            return false;
+            if (mRebootCoordinator.isExecuting()) {
+                Log.w(
+                        TAG,
+                        "Reboot coordinator is already executing cannot launch another execution");
+                return;
+            }
+            List<RebootRequest> requests;
+            synchronized (mRebootEvaluationSchedulingLock) {
+                requests = mRequestTracker.getAllRebootRequests();
+            }
+            mRebootCoordinator.launch(requests);
+        } catch (Exception exception) {
+            Log.e(TAG, "Failed to launch reboot coordination", exception);
         }
-        return true;
+    }
+
+    @Override
+    public void onRebootFailed(@RebootEvaluationCoordinator.FailureReason int reason) {
+        // TODO: Handle reboot failures
+        Log.w(TAG, "Reboot evaluation failed with the following error: " + reason);
     }
 
     @GuardedBy("mRebootEvaluationSchedulingLock")
@@ -247,7 +245,7 @@ public class RebootScheduler {
                 new BroadcastReceiver() {
                     @Override
                     public void onReceive(Context context, Intent intent) {
-                        mRebootEvaluationExecutor.execute(RebootScheduler.this::onRebootEvaluation);
+                        onRebootEvaluation();
                     }
                 };
         mContext.registerReceiver(
