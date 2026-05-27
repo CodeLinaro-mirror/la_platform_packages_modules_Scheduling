@@ -19,6 +19,7 @@ import android.annotation.RequiresFlag;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.scheduling.RebootRequest;
 import android.scheduling.RebootRequestMode;
 
@@ -109,8 +110,23 @@ public class Engine {
     public Engine(Context context, RequestsMonitorCallback callback) {
         this.mCallback = callback;
         mConfigurableConditions.put(
-                ChargingRequiredCondition.ID,
+                Condition.CHARGING_REQUIRED_ID,
                 ChargingRequiredCondition.create(context));
+        mMandatoryConditions.add(
+                NoAlarmInTenMinutesCondition.create(context));
+
+        IntentFilter filter = new IntentFilter();
+        for (Condition condition : mMandatoryConditions) {
+            for (String action : condition.getIntentActions()) {
+                filter.addAction(action);
+            }
+        }
+        for (Condition condition : mConfigurableConditions.values()) {
+            for (String action : condition.getIntentActions()) {
+                filter.addAction(action);
+            }
+        }
+        context.registerReceiver(mConditionReceiver, filter);
     }
 
     /**
@@ -203,7 +219,7 @@ public class Engine {
         }
 
         if (request.conditions.isChargingRequired) {
-            Condition condition = mConfigurableConditions.get(ChargingRequiredCondition.ID);
+            Condition condition = mConfigurableConditions.get(Condition.CHARGING_REQUIRED_ID);
             if (condition == null || !condition.isMet()) {
                 return false;
             }

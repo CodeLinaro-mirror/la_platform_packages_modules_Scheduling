@@ -29,6 +29,7 @@ import android.scheduling.RebootRequest;
 import android.scheduling.RebootRequestConditions;
 import android.content.Intent;
 import android.os.BatteryManager;
+import android.app.AlarmManager;
 
 import org.junit.Before;
 import org.junit.Test;
@@ -39,14 +40,18 @@ public class EngineTest {
 
     private Context mContext;
     private BatteryManager mBatteryManager;
+    private AlarmManager mAlarmManager;
     private Engine mEngine;
 
     @Before
     public void setUp() {
         mContext = mock(Context.class);
         mBatteryManager = mock(BatteryManager.class);
+        mAlarmManager = mock(AlarmManager.class);
         when(mContext.getSystemService(BatteryManager.class)).thenReturn(mBatteryManager);
+        when(mContext.getSystemService(AlarmManager.class)).thenReturn(mAlarmManager);
         when(mBatteryManager.isCharging()).thenReturn(false);
+        when(mAlarmManager.getNextAlarmClock()).thenReturn(null);
 
         mEngine = new Engine(mContext, requests -> {});
     }
@@ -86,7 +91,7 @@ public class EngineTest {
         Condition batteryCondition;
         synchronized (mEngine.mLock) {
             batteryCondition = mEngine.mConfigurableConditions.
-                get(ChargingRequiredCondition.ID);
+                get(Condition.CHARGING_REQUIRED_ID);
         }
         assertTrue("ChargingRequiredCondition should be registered", batteryCondition != null);
         assertFalse("Charging condition should not be met initially", batteryCondition.isMet());
@@ -110,7 +115,7 @@ public class EngineTest {
         Condition batteryCondition;
         synchronized (engine.mLock) {
             batteryCondition = engine.mConfigurableConditions.
-                get(ChargingRequiredCondition.ID);
+                get(Condition.CHARGING_REQUIRED_ID);
         }
         assertTrue("ChargingRequiredCondition should be registered", batteryCondition != null);
         assertTrue(
@@ -296,6 +301,68 @@ public class EngineTest {
         verifyNoInteractions(callback);
     }
 
+
+    @Test
+    public void testNoAlarmCondition_whenNoAlarmSet_isMet() {
+        when(mAlarmManager.getNextAlarmClock()).thenReturn(null);
+        Condition condition = NoAlarmInTenMinutesCondition.create(mContext);
+
+        assertTrue("With no alarm set, the condition should be met", condition.isMet());
+    }
+
+    @Test
+    public void testNoAlarmCondition_whenAlarmSetInMoreThanTenMinutes_isMet() {
+        AlarmManager.AlarmClockInfo mockAlarm = mock(AlarmManager.AlarmClockInfo.class);
+        // Trigger time: 15 minutes from now
+        long triggerTime = System.currentTimeMillis() + (15 * 60 * 1000);
+        when(mockAlarm.getTriggerTime()).thenReturn(triggerTime);
+        when(mAlarmManager.getNextAlarmClock()).thenReturn(mockAlarm);
+
+        Condition condition = NoAlarmInTenMinutesCondition.create(mContext);
+
+        assertTrue("With alarm 15 min away, the condition should be met", condition.isMet());
+    }
+
+    @Test
+    public void testNoAlarmCondition_whenAlarmSetInLessThanTenMinutes_isNotMet() {
+        AlarmManager.AlarmClockInfo mockAlarm = mock(AlarmManager.AlarmClockInfo.class);
+        // Trigger time: 5 minutes from now
+        long triggerTime = System.currentTimeMillis() + (5 * 60 * 1000);
+        when(mockAlarm.getTriggerTime()).thenReturn(triggerTime);
+        when(mAlarmManager.getNextAlarmClock()).thenReturn(mockAlarm);
+
+        Condition condition = NoAlarmInTenMinutesCondition.create(mContext);
+
+        assertFalse("With alarm 5 min away, the condition should NOT be met", condition.isMet());
+    }
+
+    @Test
+    public void testNoAlarmCondition_getIntentActions_returnsNextAlarmClockChanged() {
+        Condition condition = NoAlarmInTenMinutesCondition.create(mContext);
+        assertTrue("Should listen to ACTION_NEXT_ALARM_CLOCK_CHANGED",
+                condition.getIntentActions().
+                    contains(AlarmManager.ACTION_NEXT_ALARM_CLOCK_CHANGED));
+    }
+
+    @Test
+    public void testNoAlarmCondition_updatesStateOnBroadcast() {
+        when(mAlarmManager.getNextAlarmClock()).thenReturn(null);
+        Condition condition = NoAlarmInTenMinutesCondition.create(mContext);
+        assertTrue(condition.isMet());
+
+        // Trigger change: alarm in 4 minutes
+        AlarmManager.AlarmClockInfo mockAlarm = mock(AlarmManager.AlarmClockInfo.class);
+        long triggerTime = System.currentTimeMillis() + (4 * 60 * 1000);
+        when(mockAlarm.getTriggerTime()).thenReturn(triggerTime);
+        when(mAlarmManager.getNextAlarmClock()).thenReturn(mockAlarm);
+
+        // Send broadcast to update the state
+        Intent intent = new Intent(AlarmManager.ACTION_NEXT_ALARM_CLOCK_CHANGED);
+        condition.updateState(intent);
+
+        assertFalse("Condition state should be updated to false after broadcast",
+            condition.isMet());
+    }
 
     static class TestCondition implements Condition {
         private final String mAction;

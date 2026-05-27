@@ -30,6 +30,12 @@ import java.util.List;
  */
 @RequiresFlag(Flags.FLAG_ENABLE_REBOOT_SCHEDULER_INTERNAL_IMPLEMENTATION)
 public interface Condition {
+    /** The unique identifier for the charging required condition. */
+    String CHARGING_REQUIRED_ID = "ChargingRequiredCondition";
+
+    /** The unique identifier for the no alarm in 10 minutes condition. */
+    String NO_ALARM_IN_TEN_MINUTES_ID = "NoAlarmInTenMinutesCondition";
+
     /**
      * Returns whether the condition is currently met.
      *
