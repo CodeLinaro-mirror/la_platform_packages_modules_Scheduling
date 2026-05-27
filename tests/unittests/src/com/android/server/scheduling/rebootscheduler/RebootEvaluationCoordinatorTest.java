@@ -20,8 +20,11 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -44,6 +47,7 @@ import com.android.server.scheduling.rebootscheduler.connection.RebootListenerCa
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
+import org.mockito.InOrder;
 import org.mockito.quality.Strictness;
 
 import java.io.IOException;
@@ -54,12 +58,15 @@ import java.util.Queue;
 
 public class RebootEvaluationCoordinatorTest {
 
-    private RebootEvaluationCoordinator.Injector mInjector;
-    private RebootEvaluationCoordinator.Callback mCallback;
+    private RebootEvaluationCoordinator.Injector mMockInjector;
+    private RebootEvaluationCoordinator.Callback mMockCallback;
 
     private RebootEvaluationCoordinator mCoordinator;
     private StaticMockitoSession mSession;
-    private Handler mHandler;
+    private Handler mMockHandler;
+    private PowerManager.WakeLock mMockWakeLock;
+
+    private static final long WAKE_LOCK_TIMEOUT = 12345L;
 
     @Before
     public void setUp() {
@@ -68,20 +75,24 @@ public class RebootEvaluationCoordinatorTest {
                         .mockStatic(RecoverySystem.class)
                         .strictness(Strictness.LENIENT)
                         .startMocking();
-        mInjector = mock(RebootEvaluationCoordinator.Injector.class);
-        mCallback = mock(RebootEvaluationCoordinator.Callback.class);
+        mMockInjector = mock(RebootEvaluationCoordinator.Injector.class);
+        mMockCallback = mock(RebootEvaluationCoordinator.Callback.class);
 
-        mHandler = mock(Handler.class);
+        mMockWakeLock = mock(PowerManager.WakeLock.class);
+        when(mMockInjector.createWakeLock()).thenReturn(mMockWakeLock);
+        when(mMockInjector.getWakeLockTimeoutMillis()).thenReturn(WAKE_LOCK_TIMEOUT);
+
+        mMockHandler = mock(Handler.class);
         doAnswer(
                         invocation -> {
                             Runnable runnable = invocation.getArgument(0);
                             runnable.run();
                             return true;
                         })
-                .when(mHandler)
+                .when(mMockHandler)
                 .post(any(Runnable.class));
 
-        mCoordinator = new RebootEvaluationCoordinator(mInjector, mHandler, mCallback);
+        mCoordinator = new RebootEvaluationCoordinator(mMockInjector, mMockHandler, mMockCallback);
     }
 
     @After
@@ -101,6 +112,20 @@ public class RebootEvaluationCoordinatorTest {
     }
 
     @Test
+    public void launch_acquiresAndReleasesWakeLock_inOrder() {
+        RebootRequest request = createRebootRequest(RebootRequestMechanism.REGULAR_REBOOT, false);
+
+        mCoordinator.launch(Collections.singletonList(request));
+
+        verify(mMockWakeLock).setReferenceCounted(false);
+        InOrder inOrder = inOrder(mMockWakeLock, mMockCallback);
+        inOrder.verify(mMockWakeLock).acquire(WAKE_LOCK_TIMEOUT);
+        inOrder.verify(mMockCallback)
+                .onRebootFailed(RebootEvaluationCoordinator.FAILURE_REASON_REGULAR_REBOOT_FAILED);
+        inOrder.verify(mMockWakeLock).release();
+    }
+
+    @Test
     public void launch_alreadyExecuting_throwsException() {
         Queue<Runnable> runnables = new ArrayDeque<>();
         doAnswer(
@@ -108,7 +133,7 @@ public class RebootEvaluationCoordinatorTest {
                             runnables.add(invocation.getArgument(0));
                             return true;
                         })
-                .when(mHandler)
+                .when(mMockHandler)
                 .post(any(Runnable.class));
         RebootRequest request = createRebootRequest(RebootRequestMechanism.REGULAR_REBOOT, false);
 
@@ -131,34 +156,34 @@ public class RebootEvaluationCoordinatorTest {
         mCoordinator.launch(Collections.singletonList(request));
 
         assertFalse(mCoordinator.isExecuting());
-        verify(mInjector).performRegularReboot();
-        verify(mCallback)
+        verify(mMockInjector).performRegularReboot();
+        verify(mMockCallback)
                 .onRebootFailed(RebootEvaluationCoordinator.FAILURE_REASON_REGULAR_REBOOT_FAILED);
     }
 
     @Test
     public void launch_resumeOnReboot_noPreRebootNotification_success() {
         RebootRequest request = createRebootRequest(RebootRequestMechanism.RESUME_ON_REBOOT, false);
-        when(mInjector.performResumeOnReboot())
+        when(mMockInjector.performResumeOnReboot())
                 .thenReturn(RecoverySystem.RESUME_ON_REBOOT_REBOOT_ERROR_UNSPECIFIED);
 
         mCoordinator.launch(Collections.singletonList(request));
 
         assertFalse(mCoordinator.isExecuting());
-        verify(mInjector).performResumeOnReboot();
+        verify(mMockInjector).performResumeOnReboot();
     }
 
     @Test
     public void launch_resumeOnReboot_lskfNotCaptured() {
         RebootRequest request = createRebootRequest(RebootRequestMechanism.RESUME_ON_REBOOT, false);
-        when(mInjector.performResumeOnReboot())
+        when(mMockInjector.performResumeOnReboot())
                 .thenReturn(RecoverySystem.RESUME_ON_REBOOT_REBOOT_ERROR_LSKF_NOT_CAPTURED);
 
         mCoordinator.launch(Collections.singletonList(request));
 
         assertFalse(mCoordinator.isExecuting());
-        verify(mInjector).performResumeOnReboot();
-        verify(mCallback)
+        verify(mMockInjector).performResumeOnReboot();
+        verify(mMockCallback)
                 .onRebootFailed(RebootEvaluationCoordinator.FAILURE_REASON_NOT_CAPTURED_LSKF);
     }
 
@@ -171,8 +196,8 @@ public class RebootEvaluationCoordinatorTest {
         mCoordinator.launch(Arrays.asList(request1, request2));
 
         assertFalse(mCoordinator.isExecuting());
-        verify(mInjector).performRegularReboot();
-        verify(mCallback)
+        verify(mMockInjector).performRegularReboot();
+        verify(mMockCallback)
                 .onRebootFailed(RebootEvaluationCoordinator.FAILURE_REASON_REGULAR_REBOOT_FAILED);
     }
 
@@ -186,8 +211,8 @@ public class RebootEvaluationCoordinatorTest {
         mCoordinator.launch(Collections.singletonList(request));
 
         assertFalse(mCoordinator.isExecuting());
-        verify(mInjector).performResumeOnReboot();
-        verify(mCallback)
+        verify(mMockInjector).performResumeOnReboot();
+        verify(mMockCallback)
                 .onRebootFailed(RebootEvaluationCoordinator.FAILURE_REASON_RESUME_ON_REBOOT_FAILED);
     }
 
@@ -201,8 +226,8 @@ public class RebootEvaluationCoordinatorTest {
         mCoordinator.launch(Collections.singletonList(request));
 
         assertFalse(mCoordinator.isExecuting());
-        verify(mInjector, never()).performResumeOnReboot();
-        verify(mCallback)
+        verify(mMockInjector, never()).performResumeOnReboot();
+        verify(mMockCallback)
                 .onRebootFailed(
                         RebootEvaluationCoordinator.FAILURE_REASON_CLIENT_NOTIFICATION_FAILED);
     }
@@ -215,8 +240,8 @@ public class RebootEvaluationCoordinatorTest {
         mCoordinator.launch(Collections.singletonList(request));
 
         assertFalse(mCoordinator.isExecuting());
-        verify(mInjector, never()).performResumeOnReboot();
-        verify(mCallback)
+        verify(mMockInjector, never()).performResumeOnReboot();
+        verify(mMockCallback)
                 .onRebootFailed(
                         RebootEvaluationCoordinator.FAILURE_REASON_CLIENT_NOTIFICATION_FAILED);
     }
@@ -310,6 +335,23 @@ public class RebootEvaluationCoordinatorTest {
         assertEquals(RecoverySystem.RESUME_ON_REBOOT_REBOOT_ERROR_UNSPECIFIED, result);
     }
 
+    @Test
+    public void injector_createWakeLock_returnsPartialWakeLock() {
+        Context context = mock(Context.class);
+        PowerManager powerManager = mock(PowerManager.class);
+        when(context.getSystemService(PowerManager.class)).thenReturn(powerManager);
+        PowerManager.WakeLock mockWakeLock = mock(PowerManager.WakeLock.class);
+        when(powerManager.newWakeLock(eq(PowerManager.PARTIAL_WAKE_LOCK), anyString()))
+                .thenReturn(mockWakeLock);
+        RebootEvaluationCoordinator.Injector injector =
+                new RebootEvaluationCoordinator.Injector(context);
+
+        PowerManager.WakeLock wakeLock = injector.createWakeLock();
+
+        assertEquals(mockWakeLock, wakeLock);
+        verify(powerManager).newWakeLock(eq(PowerManager.PARTIAL_WAKE_LOCK), anyString());
+    }
+
     private RebootRequest createRebootRequest(
             int mechanism, boolean requiresPreRebootNotification) {
         RebootRequest request = new RebootRequest();
@@ -332,6 +374,6 @@ public class RebootEvaluationCoordinatorTest {
                         })
                 .when(call)
                 .execute(any());
-        when(mInjector.createPreparedRebootCall(request)).thenReturn(call);
+        when(mMockInjector.createPreparedRebootCall(request)).thenReturn(call);
     }
 }

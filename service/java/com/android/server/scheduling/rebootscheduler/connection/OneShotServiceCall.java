@@ -51,6 +51,7 @@ import java.util.function.Consumer;
 @RequiresFlag(Flags.FLAG_ENABLE_REBOOT_SCHEDULER_INTERNAL_IMPLEMENTATION)
 public abstract class OneShotServiceCall<S, R> {
     private static final String TAG = "OneShotServiceCall";
+    // TODO(b/514667814): Refine timeout value
     private static final long DEFAULT_TIMEOUT_MILLIS = 10_000; // 10 seconds
 
     protected final Context mContext;
