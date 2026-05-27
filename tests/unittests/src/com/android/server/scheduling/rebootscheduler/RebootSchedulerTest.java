@@ -18,7 +18,6 @@ package com.android.server.scheduling.rebootscheduler;
 import static com.google.common.truth.Truth.assertThat;
 
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -32,6 +31,7 @@ import static org.mockito.Mockito.when;
 
 import android.app.AlarmManager;
 import android.content.Context;
+import android.content.Intent;
 import android.os.RecoverySystem;
 import android.scheduling.RebootClientId;
 import android.scheduling.RebootRequest;
@@ -41,7 +41,6 @@ import androidx.test.InstrumentationRegistry;
 
 import com.android.dx.mockito.inline.extended.ExtendedMockito;
 import com.android.dx.mockito.inline.extended.StaticMockitoSession;
-import com.android.server.scheduling.rebootscheduler.RebootWindow;
 
 import org.junit.After;
 import org.junit.Before;
@@ -61,6 +60,7 @@ public class RebootSchedulerTest {
 
     private RebootScheduler mRebootScheduler;
     private RebootRequestTracker mRequestTracker;
+    private RebootEvaluationCoordinator mRebootCoordinator;
 
     @Before
     public void setUp() {
@@ -72,6 +72,7 @@ public class RebootSchedulerTest {
         mContext = spy(InstrumentationRegistry.getContext());
         mAlarmManager = spy(mContext.getSystemService(AlarmManager.class));
         mRequestTracker = new RebootRequestTracker();
+        mRebootCoordinator = ExtendedMockito.mock(RebootEvaluationCoordinator.class);
         when(mContext.getSystemService(AlarmManager.class)).thenReturn(mAlarmManager);
         when(mContext.checkCallingOrSelfPermission(android.Manifest.permission.REBOOT))
                 .thenReturn(android.content.pm.PackageManager.PERMISSION_GRANTED);
@@ -81,12 +82,10 @@ public class RebootSchedulerTest {
                         new RebootWindow(
                                 java.time.LocalTime.of(2, 0), java.time.LocalTime.of(4, 0)),
                         mRequestTracker,
-                        Runnable::run);
+                        mRebootCoordinator);
 
         ExtendedMockito.doNothing()
                 .when(() -> RecoverySystem.prepareForUnattendedUpdate(any(), anyString(), any()));
-        ExtendedMockito.doReturn(RecoverySystem.RESUME_ON_REBOOT_REBOOT_ERROR_NONE)
-                .when(() -> RecoverySystem.rebootAndApply(any(), anyString(), anyBoolean()));
     }
 
     @After
@@ -171,33 +170,30 @@ public class RebootSchedulerTest {
     }
 
     @Test
-    public void scheduleReboot_onAlarmTriggeredInWindow_callsRebootAndApply() throws Exception {
+    public void scheduleReboot_onAlarmTriggeredInWindow_launchesCoordinator() throws Exception {
         ArgumentCaptor<android.content.BroadcastReceiver> receiverCaptor =
                 ArgumentCaptor.forClass(android.content.BroadcastReceiver.class);
         RebootScheduler allDayScheduler =
                 new RebootScheduler(
                         mContext,
-                        new RebootWindow(
-                                java.time.LocalTime.MIN, java.time.LocalTime.MAX),
+                        new RebootWindow(java.time.LocalTime.MIN, java.time.LocalTime.MAX),
                         mRequestTracker,
-                        Runnable::run);
+                        mRebootCoordinator);
         verify(mContext, atLeastOnce())
                 .registerReceiver(
                         receiverCaptor.capture(),
                         any(android.content.IntentFilter.class),
                         eq(Context.RECEIVER_NOT_EXPORTED));
         RebootRequest request = createWindowRequest("com.pkg", 0);
+        when(mRebootCoordinator.isExecuting()).thenReturn(false);
 
         allDayScheduler.scheduleReboot(request);
         verify(mAlarmManager)
                 .setExactAndAllowWhileIdle(
                         anyInt(), anyLong(), any(android.app.PendingIntent.class));
-        receiverCaptor.getValue().onReceive(mContext, new android.content.Intent());
+        receiverCaptor.getValue().onReceive(mContext, new Intent());
 
-        ExtendedMockito.verify(
-                () ->
-                        RecoverySystem.rebootAndApply(
-                                mContext, "Reboot performed by RebootScheduler", false));
+        verify(mRebootCoordinator).launch(any());
     }
 
     @Test

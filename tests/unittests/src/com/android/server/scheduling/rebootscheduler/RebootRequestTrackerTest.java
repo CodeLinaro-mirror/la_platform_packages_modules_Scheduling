@@ -27,8 +27,7 @@ import org.junit.Test;
 import java.time.Instant;
 import java.time.LocalTime;
 import java.time.ZoneId;
-
-import com.android.server.scheduling.rebootscheduler.RebootWindow;
+import java.util.List;
 
 public class RebootRequestTrackerTest {
 
@@ -39,6 +38,18 @@ public class RebootRequestTrackerTest {
     @Before
     public void setUp() {
         mTracker = new RebootRequestTracker();
+    }
+
+    @Test
+    public void getAllRebootRequests_returnsAllRequests() {
+        RebootRequest request1 = createImmediateRequest("com.pkg1");
+        RebootRequest request2 = createWindowRequest("com.pkg2", 2000L, 0);
+        mTracker.addRequest(request1);
+        mTracker.addRequest(request2);
+
+        List<RebootRequest> allRequests = mTracker.getAllRebootRequests();
+
+        assertThat(allRequests).containsExactly(request1, request2);
     }
 
     @Test
