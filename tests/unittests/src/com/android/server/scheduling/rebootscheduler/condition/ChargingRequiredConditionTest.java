@@ -35,7 +35,7 @@ public class ChargingRequiredConditionTest {
 
     private Context mContext;
     private BatteryManager mBatteryManager;
-    private ChargingRequiredCondition mCondition;
+    private Condition mCondition;
 
     @Before
     public void setUp() {
@@ -54,7 +54,7 @@ public class ChargingRequiredConditionTest {
     @Test
     public void testInitialState_charging() {
         when(mBatteryManager.isCharging()).thenReturn(true);
-        ChargingRequiredCondition condition = ChargingRequiredCondition.create(mContext);
+        Condition condition = ChargingRequiredCondition.create(mContext);
         assertTrue("Condition should be met initially if charging", condition.isMet());
     }
 
@@ -98,7 +98,7 @@ public class ChargingRequiredConditionTest {
         // Expected outcome: The condition is created successfully and defaults to not met (false).
         when(mContext.getSystemService(BatteryManager.class)).thenReturn(null);
 
-        ChargingRequiredCondition condition = ChargingRequiredCondition.create(mContext);
+        Condition condition = ChargingRequiredCondition.create(mContext);
 
         assertFalse("Condition should not be met if BatteryManager is unavailable",
             condition.isMet());
