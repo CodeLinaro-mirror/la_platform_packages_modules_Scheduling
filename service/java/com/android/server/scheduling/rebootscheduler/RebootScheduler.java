@@ -62,6 +62,7 @@ public class RebootScheduler implements RebootEvaluationCoordinator.Callback {
             "com.android.server.scheduling.rebootscheduler.action.REBOOT_EVALUATION";
 
     private final Context mContext;
+    private final PackageManager mPackageManager;
     private final AlarmManager mAlarmManager;
     private final Handler mMainThreadHandler = new Handler(Looper.getMainLooper());
 
@@ -98,6 +99,7 @@ public class RebootScheduler implements RebootEvaluationCoordinator.Callback {
             @Nullable RebootEvaluationCoordinator rebootCoordinator) {
 
         mContext = context;
+        mPackageManager = context.getPackageManager();
         mAlarmManager = context.getSystemService(AlarmManager.class);
         mRebootWindow = defaultRebootWindow;
         mRebootCoordinator =
@@ -116,20 +118,19 @@ public class RebootScheduler implements RebootEvaluationCoordinator.Callback {
      */
     public void scheduleReboot(RebootRequest request) {
         enforcePermissionsForRebootScheduling();
-        // TODO(b/509458298): Implement caller validity checks
-        /* The timestamp is set on the system service side, any value written on the client will be
-        ignored and overridden. */
-        request.timestampSeconds = getCurrentTimestampSeconds();
-        final long clientIdToken = Binder.clearCallingIdentity();
-        try {
-            synchronized (mRebootEvaluationSchedulingLock) {
-                // TODO(b/509471115): Persist request tracker new state if needed
-                mRequestTracker.addRequest(request);
-                rescheduleNextRebootEvaluation();
-            }
-        } finally {
-            Binder.restoreCallingIdentity(clientIdToken);
-        }
+        enforcePackageValidity(request.clientId.packageName);
+
+        setupRebootRequest(request);
+        Log.i(TAG, "Client " + request.clientId + " is requesting a reboot " + request);
+
+        withCleanCallingIdentity(
+                () -> {
+                    synchronized (mRebootEvaluationSchedulingLock) {
+                        // TODO(b/509471115): Persist request tracker new state if needed
+                        mRequestTracker.addRequest(request);
+                        rescheduleNextRebootEvaluation();
+                    }
+                });
     }
 
     /**
@@ -139,19 +140,19 @@ public class RebootScheduler implements RebootEvaluationCoordinator.Callback {
      */
     public void cancelReboot(RebootClientId clientId) {
         enforcePermissionsForRebootScheduling();
-        // TODO(b/509458298): Implement caller validity checks
+        enforcePackageValidity(clientId.packageName);
 
+        setupClientId(clientId);
         Log.i(TAG, "Client " + clientId + " is cancelling its request");
-        final long clientIdToken = Binder.clearCallingIdentity();
-        try {
-            synchronized (mRebootEvaluationSchedulingLock) {
-                // TODO(b/509471115): Persist request tracker new state if needed
-                mRequestTracker.removeRequest(clientId);
-                rescheduleNextRebootEvaluation();
-            }
-        } finally {
-            Binder.restoreCallingIdentity(clientIdToken);
-        }
+
+        withCleanCallingIdentity(
+                () -> {
+                    synchronized (mRebootEvaluationSchedulingLock) {
+                        // TODO(b/509471115): Persist request tracker new state if needed
+                        mRequestTracker.removeRequest(clientId);
+                        rescheduleNextRebootEvaluation();
+                    }
+                });
     }
 
     @GuardedBy("mRebootEvaluationSchedulingLock")
@@ -260,13 +261,51 @@ public class RebootScheduler implements RebootEvaluationCoordinator.Callback {
         return PendingIntent.getBroadcast(mContext, 0, intent, PendingIntent.FLAG_IMMUTABLE);
     }
 
-    private void enforcePermissionsForRebootScheduling() {
+    @VisibleForTesting
+    void enforcePermissionsForRebootScheduling() {
         if (mContext.checkCallingOrSelfPermission(android.Manifest.permission.REBOOT)
                 != PackageManager.PERMISSION_GRANTED) {
             throw new SecurityException(
                     "Caller must have "
                             + android.Manifest.permission.REBOOT
                             + " for scheduling a reboot.");
+        }
+    }
+
+    @VisibleForTesting
+    void enforcePackageValidity(String packageName) {
+        int callingUid = Binder.getCallingUid();
+
+        int packageUid;
+        try {
+            packageUid = mPackageManager.getPackageUid(packageName, 0);
+        } catch (PackageManager.NameNotFoundException e) {
+            throw new SecurityException("Package " + packageName + " not found", e);
+        }
+
+        if (packageUid != callingUid) {
+            throw new SecurityException(
+                    "Package " + packageName + " does not belong to calling UID " + callingUid);
+        }
+    }
+
+    private void setupRebootRequest(RebootRequest request) {
+        setupClientId(request.clientId);
+        /* The timestamp is set on the system service side, any value written on the client will be
+        ignored and overridden. */
+        request.timestampSeconds = getCurrentTimestampSeconds();
+    }
+
+    private void setupClientId(RebootClientId clientId) {
+        clientId.uid = Binder.getCallingUid();
+    }
+
+    private void withCleanCallingIdentity(Runnable operation) {
+        final long clientIdToken = Binder.clearCallingIdentity();
+        try {
+            operation.run();
+        } finally {
+            Binder.restoreCallingIdentity(clientIdToken);
         }
     }
 
