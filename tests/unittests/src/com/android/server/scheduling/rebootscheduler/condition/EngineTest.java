@@ -31,6 +31,7 @@ import android.scheduling.RebootRequestConditions;
 import android.content.Intent;
 import android.os.BatteryManager;
 import android.app.AlarmManager;
+import android.telephony.TelephonyManager;
 
 import org.junit.Before;
 import org.junit.Test;
@@ -43,6 +44,7 @@ public class EngineTest {
     private Context mContext;
     private BatteryManager mBatteryManager;
     private AlarmManager mAlarmManager;
+    private TelephonyManager mTelephonyManager;
     private Engine mEngine;
 
     @Before
@@ -50,10 +52,13 @@ public class EngineTest {
         mContext = mock(Context.class);
         mBatteryManager = mock(BatteryManager.class);
         mAlarmManager = mock(AlarmManager.class);
+        mTelephonyManager = mock(TelephonyManager.class);
         when(mContext.getSystemService(BatteryManager.class)).thenReturn(mBatteryManager);
         when(mContext.getSystemService(AlarmManager.class)).thenReturn(mAlarmManager);
+        when(mContext.getSystemService(TelephonyManager.class)).thenReturn(mTelephonyManager);
         when(mBatteryManager.isCharging()).thenReturn(false);
         when(mAlarmManager.getNextAlarmClock()).thenReturn(null);
+        when(mTelephonyManager.getEmergencyCallbackMode()).thenReturn(false);
 
         mEngine = new Engine(mContext, requests -> {});
     }

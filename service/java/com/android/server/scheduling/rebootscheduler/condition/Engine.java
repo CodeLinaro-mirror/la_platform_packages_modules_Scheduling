@@ -114,6 +114,8 @@ public class Engine {
         mConfigurableConditions.put(chargingRequired.getId(), chargingRequired);
         mMandatoryConditions.add(
                 NoAlarmInTenMinutesCondition.create(context));
+        mMandatoryConditions.add(
+                DeviceNotInSosModeCondition.create(context));
 
         IntentFilter filter = new IntentFilter();
         for (Condition condition : mMandatoryConditions) {
