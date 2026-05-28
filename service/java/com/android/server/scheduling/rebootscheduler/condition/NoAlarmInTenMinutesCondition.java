@@ -80,4 +80,9 @@ public class NoAlarmInTenMinutesCondition implements Condition {
             mNoAlarmInTenMinutes.set(evaluateAlarmState());
         }
     }
+
+    @Override
+    public String getId() {
+        return NO_ALARM_IN_TEN_MINUTES_ID;
+    }
 }

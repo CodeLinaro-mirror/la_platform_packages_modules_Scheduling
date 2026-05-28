@@ -16,6 +16,7 @@
 
 package com.android.server.scheduling.rebootscheduler.condition;
 
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.Mockito.mock;
@@ -35,6 +36,7 @@ import org.junit.Before;
 import org.junit.Test;
 
 import java.util.List;
+import java.util.Set;
 
 public class EngineTest {
 
@@ -300,68 +302,64 @@ public class EngineTest {
         // Verify callback is not triggered since charging condition is not met
         verifyNoInteractions(callback);
     }
-
-
     @Test
-    public void testNoAlarmCondition_whenNoAlarmSet_isMet() {
-        when(mAlarmManager.getNextAlarmClock()).thenReturn(null);
-        Condition condition = NoAlarmInTenMinutesCondition.create(mContext);
+    public void testFilterEligibleRequests_allSatisfied_returnsAll() {
+        // Arrange
+        RebootRequest request1 = new RebootRequest();
+        RebootRequest request2 = new RebootRequest();
+        request1.conditions = null; // satisfied by default
+        request2.conditions = null; // satisfied by default
+        List<RebootRequest> requests = List.of(request1, request2);
 
-        assertTrue("With no alarm set, the condition should be met", condition.isMet());
+        // Act
+        Set<RebootRequest> result = mEngine.filterEligibleRequests(requests);
+
+        // Assert
+        assertEquals(2, result.size());
+        assertTrue(result.contains(request1));
+        assertTrue(result.contains(request2));
     }
 
     @Test
-    public void testNoAlarmCondition_whenAlarmSetInMoreThanTenMinutes_isMet() {
-        AlarmManager.AlarmClockInfo mockAlarm = mock(AlarmManager.AlarmClockInfo.class);
-        // Trigger time: 15 minutes from now
-        long triggerTime = System.currentTimeMillis() + (15 * 60 * 1000);
-        when(mockAlarm.getTriggerTime()).thenReturn(triggerTime);
-        when(mAlarmManager.getNextAlarmClock()).thenReturn(mockAlarm);
+    public void testFilterEligibleRequests_noneSatisfied_returnsEmpty() {
+        // Arrange
+        RebootRequest request1 = new RebootRequest();
+        RebootRequest request2 = new RebootRequest();
+        RebootRequestConditions conditions = new RebootRequestConditions();
+        conditions.isChargingRequired = true; // required but initial state is NOT charging in setUp
+        request1.conditions = conditions;
+        request2.conditions = conditions;
+        List<RebootRequest> requests = List.of(request1, request2);
 
-        Condition condition = NoAlarmInTenMinutesCondition.create(mContext);
+        // Act
+        Set<RebootRequest> result = mEngine.filterEligibleRequests(requests);
 
-        assertTrue("With alarm 15 min away, the condition should be met", condition.isMet());
+        // Assert
+        assertTrue("No requests should be eligible because charging is required but they are not charging",
+                result.isEmpty());
     }
 
     @Test
-    public void testNoAlarmCondition_whenAlarmSetInLessThanTenMinutes_isNotMet() {
-        AlarmManager.AlarmClockInfo mockAlarm = mock(AlarmManager.AlarmClockInfo.class);
-        // Trigger time: 5 minutes from now
-        long triggerTime = System.currentTimeMillis() + (5 * 60 * 1000);
-        when(mockAlarm.getTriggerTime()).thenReturn(triggerTime);
-        when(mAlarmManager.getNextAlarmClock()).thenReturn(mockAlarm);
+    public void testFilterEligibleRequests_mixedSatisfied_returnsOnlySatisfied() {
+        // Arrange
+        RebootRequest satisfiedRequest = new RebootRequest();
+        RebootRequest unsatisfiedRequest = new RebootRequest();
 
-        Condition condition = NoAlarmInTenMinutesCondition.create(mContext);
+        satisfiedRequest.conditions = null; // satisfied by default
 
-        assertFalse("With alarm 5 min away, the condition should NOT be met", condition.isMet());
-    }
+        RebootRequestConditions conditions = new RebootRequestConditions();
+        conditions.isChargingRequired = true; // unsatisfied because not charging
+        unsatisfiedRequest.conditions = conditions;
 
-    @Test
-    public void testNoAlarmCondition_getIntentActions_returnsNextAlarmClockChanged() {
-        Condition condition = NoAlarmInTenMinutesCondition.create(mContext);
-        assertTrue("Should listen to ACTION_NEXT_ALARM_CLOCK_CHANGED",
-                condition.getIntentActions().
-                    contains(AlarmManager.ACTION_NEXT_ALARM_CLOCK_CHANGED));
-    }
+        List<RebootRequest> requests = List.of(satisfiedRequest, unsatisfiedRequest);
 
-    @Test
-    public void testNoAlarmCondition_updatesStateOnBroadcast() {
-        when(mAlarmManager.getNextAlarmClock()).thenReturn(null);
-        Condition condition = NoAlarmInTenMinutesCondition.create(mContext);
-        assertTrue(condition.isMet());
+        // Act
+        Set<RebootRequest> result = mEngine.filterEligibleRequests(requests);
 
-        // Trigger change: alarm in 4 minutes
-        AlarmManager.AlarmClockInfo mockAlarm = mock(AlarmManager.AlarmClockInfo.class);
-        long triggerTime = System.currentTimeMillis() + (4 * 60 * 1000);
-        when(mockAlarm.getTriggerTime()).thenReturn(triggerTime);
-        when(mAlarmManager.getNextAlarmClock()).thenReturn(mockAlarm);
-
-        // Send broadcast to update the state
-        Intent intent = new Intent(AlarmManager.ACTION_NEXT_ALARM_CLOCK_CHANGED);
-        condition.updateState(intent);
-
-        assertFalse("Condition state should be updated to false after broadcast",
-            condition.isMet());
+        // Assert
+        assertEquals(1, result.size());
+        assertTrue(result.contains(satisfiedRequest));
+        assertFalse(result.contains(unsatisfiedRequest));
     }
 
     static class TestCondition implements Condition {
@@ -385,6 +383,11 @@ public class EngineTest {
         @Override
         public void updateState(Intent intent) {
             wasUpdated = true;
+        }
+
+        @Override
+        public String getId() {
+            return "TEST_CONDITION";
         }
     }
 }

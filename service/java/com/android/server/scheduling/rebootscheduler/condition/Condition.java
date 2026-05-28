@@ -60,4 +60,11 @@ public interface Condition {
      * @param intent The intent received from the OS.
      */
     void updateState(Intent intent);
+
+    /**
+     * Returns the unique identifier for this condition.
+     *
+     * @return The condition's unique string ID.
+     */
+    String getId();
 }

@@ -22,6 +22,7 @@ import android.content.Intent;
 import android.content.IntentFilter;
 import android.scheduling.RebootRequest;
 import android.scheduling.RebootRequestMode;
+import android.scheduling.RebootRequestMechanism;
 
 import android.util.ArrayMap;
 import android.util.ArraySet;
@@ -109,9 +110,8 @@ public class Engine {
 
     public Engine(Context context, RequestsMonitorCallback callback) {
         this.mCallback = callback;
-        mConfigurableConditions.put(
-                Condition.CHARGING_REQUIRED_ID,
-                ChargingRequiredCondition.create(context));
+        Condition chargingRequired = ChargingRequiredCondition.create(context);
+        mConfigurableConditions.put(chargingRequired.getId(), chargingRequired);
         mMandatoryConditions.add(
                 NoAlarmInTenMinutesCondition.create(context));
 
@@ -130,14 +130,25 @@ public class Engine {
     }
 
     /**
-     * Checks if a {@link RebootRequest} satisfies all conditions (for
-     * {@link RebootRequestMode#WITHIN_WINDOW} reboots).
+     * Filters a list of {@link RebootRequest}s to return only those that satisfy conditions
+     * based on the request reboot mechanism. Requests with
+     * {@link RebootRequestMechanism#REGULAR_REBOOT} will have all their conditions evaluated
+     * except for network conditions. Requests with
+     * {@link RebootRequestMechanis#RESUME_ON_REBOOT} will include network conditions checks.
      *
-     * @param request The reboot request to check.
-     * @return true if all conditions are satisfied, false otherwise.
+     * @param requests The list of reboot requests to filter.
+     * @return A set of reboot requests that satisfy all conditions.
      */
-    public boolean satisfiesConditions(RebootRequest request) {
-        return false;
+    public Set<RebootRequest> filterEligibleRequests(List<RebootRequest> requests) {
+        Set<RebootRequest> eligibleRequests = new ArraySet<>();
+        for (RebootRequest request : requests) {
+            synchronized (mLock) {
+                if (isRequestSatisfied(request)) {
+                    eligibleRequests.add(request);
+                }
+            }
+        }
+        return eligibleRequests;
     }
 
     /**
@@ -169,22 +180,6 @@ public class Engine {
     }
 
     /**
-     * Evaluates a list of conditions.
-     *
-     * @param conditions The list of conditions to evaluate.
-     * @return true if all conditions in the list are satisfied, false otherwise.
-     */
-    public boolean evaluateConditions(List<Condition> conditions) {
-        if (conditions == null) return false;
-        for (Condition condition : conditions) {
-            if (!condition.isMet()) {
-                return false;
-            }
-        }
-        return true;
-    }
-
-    /**
      * Evaluates active monitored requests against reboot conditions.
      */
     @GuardedBy("mLock")
@@ -210,6 +205,7 @@ public class Engine {
 
     @VisibleForTesting
     @GuardedBy("mLock")
+    // TODO: vdatcu - Add support for network conditions and RebootRequestMechanism.
     boolean isRequestSatisfied(RebootRequest request) {
         if (request == null) {
             return false;

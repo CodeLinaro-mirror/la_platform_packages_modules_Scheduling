@@ -67,4 +67,9 @@ public class ChargingRequiredCondition implements Condition {
             mIsCharging.set(false);
         }
     }
+
+    @Override
+    public String getId() {
+        return CHARGING_REQUIRED_ID;
+    }
 }
