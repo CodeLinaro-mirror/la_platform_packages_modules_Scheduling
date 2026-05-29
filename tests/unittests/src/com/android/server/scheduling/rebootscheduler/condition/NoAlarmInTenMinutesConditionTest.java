@@ -114,6 +114,15 @@ public class NoAlarmInTenMinutesConditionTest {
     }
 
     @Test
+    public void testGetId() {
+        // Arrange
+        Condition condition = NoAlarmInTenMinutesCondition.create(mContext);
+
+        // Act & Assert
+        assertEquals(ConditionRegistry.NO_ALARM_IN_TEN_MINUTES_ID, condition.getId());
+    }
+
+    @Test
     public void testUpdateState_NextAlarmClockChanged_toAlarmSet() {
         // Arrange
         when(mAlarmManager.getNextAlarmClock()).thenReturn(null);

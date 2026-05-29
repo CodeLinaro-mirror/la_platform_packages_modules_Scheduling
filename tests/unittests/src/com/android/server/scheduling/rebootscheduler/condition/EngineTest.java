@@ -59,6 +59,7 @@ public class EngineTest {
         when(mBatteryManager.isCharging()).thenReturn(false);
         when(mAlarmManager.getNextAlarmClock()).thenReturn(null);
         when(mTelephonyManager.getEmergencyCallbackMode()).thenReturn(false);
+        when(mTelephonyManager.getCallState()).thenReturn(TelephonyManager.CALL_STATE_IDLE);
 
         mEngine = new Engine(mContext, requests -> {});
     }
@@ -98,7 +99,7 @@ public class EngineTest {
         Condition batteryCondition;
         synchronized (mEngine.mLock) {
             batteryCondition = mEngine.mConfigurableConditions.
-                get(Condition.CHARGING_REQUIRED_ID);
+                get(ConditionRegistry.CHARGING_REQUIRED_ID);
         }
         assertTrue("ChargingRequiredCondition should be registered", batteryCondition != null);
         assertFalse("Charging condition should not be met initially", batteryCondition.isMet());
@@ -122,7 +123,7 @@ public class EngineTest {
         Condition batteryCondition;
         synchronized (engine.mLock) {
             batteryCondition = engine.mConfigurableConditions.
-                get(Condition.CHARGING_REQUIRED_ID);
+                get(ConditionRegistry.CHARGING_REQUIRED_ID);
         }
         assertTrue("ChargingRequiredCondition should be registered", batteryCondition != null);
         assertTrue(

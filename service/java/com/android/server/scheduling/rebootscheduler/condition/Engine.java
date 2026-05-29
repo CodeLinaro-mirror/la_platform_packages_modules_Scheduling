@@ -116,6 +116,8 @@ public class Engine {
                 NoAlarmInTenMinutesCondition.create(context));
         mMandatoryConditions.add(
                 DeviceNotInSosModeCondition.create(context));
+        mMandatoryConditions.add(
+                DeviceNotInCallCondition.create(context));
 
         IntentFilter filter = new IntentFilter();
         for (Condition condition : mMandatoryConditions) {
@@ -217,7 +219,8 @@ public class Engine {
         }
 
         if (request.conditions.isChargingRequired) {
-            Condition condition = mConfigurableConditions.get(Condition.CHARGING_REQUIRED_ID);
+            Condition condition = mConfigurableConditions.
+                get(ConditionRegistry.CHARGING_REQUIRED_ID);
             if (condition == null || !condition.isMet()) {
                 return false;
             }

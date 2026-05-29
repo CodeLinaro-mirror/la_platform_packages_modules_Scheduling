@@ -83,6 +83,6 @@ public class NoAlarmInTenMinutesCondition implements Condition {
 
     @Override
     public String getId() {
-        return NO_ALARM_IN_TEN_MINUTES_ID;
+        return ConditionRegistry.NO_ALARM_IN_TEN_MINUTES_ID;
     }
 }
