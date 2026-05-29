@@ -36,6 +36,9 @@ public interface Condition {
     /** The unique identifier for the no alarm in 10 minutes condition. */
     String NO_ALARM_IN_TEN_MINUTES_ID = "NoAlarmInTenMinutesCondition";
 
+    /** The unique identifier for the device not in SOS mode condition. */
+    String DEVICE_NOT_IN_SOS_MODE_ID = "DeviceNotInSosModeCondition";
+
     /**
      * Returns whether the condition is currently met.
      *
