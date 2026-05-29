@@ -385,6 +385,11 @@ public class RebootReadinessManagerService extends IRebootReadinessManager.Stub 
         mRebootScheduler.cancelReboot(clientId);
     }
 
+    @RequiresFlag(Flags.FLAG_ENABLE_REBOOT_SCHEDULER_INTERNAL_IMPLEMENTATION)
+    public RebootScheduler getRebootScheduler() {
+        return mRebootScheduler;
+    }
+
     private void pollRebootReadinessState() {
         synchronized (mLock) {
             final boolean previousRebootReadiness = mReadyToReboot;

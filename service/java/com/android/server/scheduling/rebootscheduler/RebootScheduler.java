@@ -120,9 +120,33 @@ public class RebootScheduler implements RebootEvaluationCoordinator.Callback {
         enforcePermissionsForRebootScheduling();
         enforcePackageValidity(request.clientId.packageName);
 
-        setupRebootRequest(request);
-        Log.i(TAG, "Client " + request.clientId + " is requesting a reboot " + request);
+        scheduleRebootInternal(request);
+    }
 
+    /**
+     * Cancels an active reboot request for a specific client.
+     *
+     * @param clientId the identifier of the client whose request should be cancelled
+     */
+    public void cancelReboot(RebootClientId clientId) {
+        enforcePermissionsForRebootScheduling();
+        enforcePackageValidity(clientId.packageName);
+
+        cancelRebootInternal(clientId);
+    }
+
+    /**
+     * Schedules a new reboot request or overrides an existing one for the same client.
+     *
+     * <p><b>Warning:</b> This method does not check caller permissions or package validity and is
+     * meant only for internal usage.
+     *
+     * @param request the {@link RebootRequest} containing the client's reboot preferences
+     */
+    void scheduleRebootInternal(RebootRequest request) {
+        setupRebootRequest(request);
+
+        Log.i(TAG, "Client " + request.clientId + " is requesting a reboot " + request);
         withCleanCallingIdentity(
                 () -> {
                     synchronized (mRebootEvaluationSchedulingLock) {
@@ -136,15 +160,15 @@ public class RebootScheduler implements RebootEvaluationCoordinator.Callback {
     /**
      * Cancels an active reboot request for a specific client.
      *
+     * <p><b>Warning:</b> This method does not check caller permissions or package validity and is
+     * meant only for internal usage.
+     *
      * @param clientId the identifier of the client whose request should be cancelled
      */
-    public void cancelReboot(RebootClientId clientId) {
-        enforcePermissionsForRebootScheduling();
-        enforcePackageValidity(clientId.packageName);
-
+    void cancelRebootInternal(RebootClientId clientId) {
         setupClientId(clientId);
-        Log.i(TAG, "Client " + clientId + " is cancelling its request");
 
+        Log.i(TAG, "Client " + clientId + " is cancelling its request");
         withCleanCallingIdentity(
                 () -> {
                     synchronized (mRebootEvaluationSchedulingLock) {
