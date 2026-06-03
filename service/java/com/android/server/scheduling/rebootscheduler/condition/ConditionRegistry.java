@@ -35,4 +35,7 @@ public final class ConditionRegistry {
 
     /** The unique identifier for the device not in call condition. */
     public static final String DEVICE_NOT_IN_CALL_ID = "DeviceNotInCallCondition";
+
+    /** The unique identifier for the device idle condition. */
+    public static final String DEVICE_IDLE_ID = "DeviceIdleCondition";
 }

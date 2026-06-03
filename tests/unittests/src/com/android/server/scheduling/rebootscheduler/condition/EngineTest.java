@@ -32,6 +32,7 @@ import android.content.Intent;
 import android.os.BatteryManager;
 import android.app.AlarmManager;
 import android.telephony.TelephonyManager;
+import android.os.PowerManager;
 
 import org.junit.Before;
 import org.junit.Test;
@@ -45,6 +46,7 @@ public class EngineTest {
     private BatteryManager mBatteryManager;
     private AlarmManager mAlarmManager;
     private TelephonyManager mTelephonyManager;
+    private PowerManager mPowerManager;
     private Engine mEngine;
 
     @Before
@@ -53,13 +55,17 @@ public class EngineTest {
         mBatteryManager = mock(BatteryManager.class);
         mAlarmManager = mock(AlarmManager.class);
         mTelephonyManager = mock(TelephonyManager.class);
+        mPowerManager = mock(PowerManager.class);
         when(mContext.getSystemService(BatteryManager.class)).thenReturn(mBatteryManager);
         when(mContext.getSystemService(AlarmManager.class)).thenReturn(mAlarmManager);
         when(mContext.getSystemService(TelephonyManager.class)).thenReturn(mTelephonyManager);
+        when(mContext.getSystemService(PowerManager.class)).thenReturn(mPowerManager);
         when(mBatteryManager.isCharging()).thenReturn(false);
         when(mAlarmManager.getNextAlarmClock()).thenReturn(null);
         when(mTelephonyManager.getEmergencyCallbackMode()).thenReturn(false);
         when(mTelephonyManager.getCallState()).thenReturn(TelephonyManager.CALL_STATE_IDLE);
+        when(mPowerManager.isInteractive()).thenReturn(true);
+        when(mPowerManager.isDeviceIdleMode()).thenReturn(false);
 
         mEngine = new Engine(mContext, requests -> {});
     }

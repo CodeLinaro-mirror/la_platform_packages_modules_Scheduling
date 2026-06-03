@@ -112,12 +112,15 @@ public class Engine {
         this.mCallback = callback;
         Condition chargingRequired = ChargingRequiredCondition.create(context);
         mConfigurableConditions.put(chargingRequired.getId(), chargingRequired);
+
         mMandatoryConditions.add(
                 NoAlarmInTenMinutesCondition.create(context));
         mMandatoryConditions.add(
                 DeviceNotInSosModeCondition.create(context));
         mMandatoryConditions.add(
                 DeviceNotInCallCondition.create(context));
+        mMandatoryConditions.add(
+                DeviceIdleCondition.create(context));
 
         IntentFilter filter = new IntentFilter();
         for (Condition condition : mMandatoryConditions) {
