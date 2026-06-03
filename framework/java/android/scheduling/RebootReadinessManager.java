@@ -18,6 +18,7 @@ package android.scheduling;
 import android.Manifest;
 import android.annotation.CallbackExecutor;
 import android.annotation.CurrentTimeMillisLong;
+import android.annotation.Hide;
 import android.annotation.NonNull;
 import android.annotation.RequiresPermission;
 import android.annotation.SdkConstant;
@@ -89,31 +90,28 @@ public final class RebootReadinessManager {
      * Key used to communicate between {@link RebootReadinessManager} and the system server,
      * indicating the reboot readiness of a component that has registered a
      * {@link RequestRebootReadinessStatusListener}. The associated value is a boolean.
-     *
-     * @hide
      */
+    @Hide
     public static final String IS_REBOOT_READY_KEY = "IS_REBOOT_READY";
 
     /**
      * Key used to communicate between {@link RebootReadinessManager} and the system server,
      * indicating the estimated finish time of the reboot-blocking work of a component that has
      * registered a {@link RequestRebootReadinessStatusListener}. The associated value is a long.
-     *
-     * @hide
      */
+    @Hide
     public static final String ESTIMATED_FINISH_TIME_KEY = "ESTIMATED_FINISH_TIME";
 
     /**
      * Key used to communicate between {@link RebootReadinessManager} and the system server,
      * indicating the identifier of a component that has registered a
      * {@link RequestRebootReadinessStatusListener}. The associated value is a String.
-     *
-     * @hide
      */
+    @Hide
     public static final String SUBSYSTEM_NAME_KEY = "SUBSYSTEM_NAME";
 
 
-    /** @hide */
+    @Hide
     public RebootReadinessManager(Context context, IRebootReadinessManager binder) {
         mContext = context;
         mService = binder;

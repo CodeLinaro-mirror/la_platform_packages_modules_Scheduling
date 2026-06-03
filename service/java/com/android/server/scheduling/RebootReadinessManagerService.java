@@ -17,6 +17,7 @@
 package com.android.server.scheduling;
 
 import android.Manifest;
+import android.annotation.Hide;
 import android.annotation.Nullable;
 import android.annotation.RequiresFlag;
 import android.annotation.CurrentTimeMillisLong;
@@ -71,9 +72,8 @@ import java.util.concurrent.TimeUnit;
 /**
  * Implementation of service that analyzes device state to detect if the device is in a suitable
  * state to reboot.
- *
- * @hide
  */
+@Hide
 public class RebootReadinessManagerService extends IRebootReadinessManager.Stub {
     private static final String TAG = "RebootReadinessManager";
 
