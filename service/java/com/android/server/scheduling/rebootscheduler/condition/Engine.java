@@ -84,6 +84,14 @@ public class Engine {
     final Map<String, Condition> mConfigurableConditions = new ArrayMap<>();
 
     /**
+     * The minimum battery level monitor used to check the current battery level. This is kept
+     * separate from the other conditions as it relies on external updates to the battery state
+     * and cannot fully evaluate the condition on its own.
+     */
+    @VisibleForTesting
+    final MinimumBatteryLevelMonitor mMinimumBatteryLevelMonitor;
+
+    /**
      * Broadcast receiver to update the state of the conditions when an intent is received.
      */
     @VisibleForTesting
@@ -93,6 +101,9 @@ public class Engine {
             String action = intent.getAction();
             if (action == null) return;
             synchronized (mLock) {
+                if (MinimumBatteryLevelMonitor.BATTERY_CHANGED_ACTION.equals(action)) {
+                    mMinimumBatteryLevelMonitor.onBatteryChanged(intent);
+                }
                 for (Condition condition : mMandatoryConditions) {
                     if (condition.getIntentActions().contains(action)) {
                         condition.updateState(intent);
@@ -110,6 +121,7 @@ public class Engine {
 
     public Engine(Context context, RequestsMonitorCallback callback) {
         this.mCallback = callback;
+        mMinimumBatteryLevelMonitor = new MinimumBatteryLevelMonitor(context);
         Condition chargingRequired = ChargingRequiredCondition.create(context);
         mConfigurableConditions.put(chargingRequired.getId(), chargingRequired);
 
@@ -123,6 +135,7 @@ public class Engine {
                 DeviceIdleCondition.create(context));
 
         IntentFilter filter = new IntentFilter();
+        filter.addAction(MinimumBatteryLevelMonitor.BATTERY_CHANGED_ACTION);
         for (Condition condition : mMandatoryConditions) {
             for (String action : condition.getIntentActions()) {
                 filter.addAction(action);
@@ -225,6 +238,13 @@ public class Engine {
             Condition condition = mConfigurableConditions.
                 get(ConditionRegistry.CHARGING_REQUIRED_ID);
             if (condition == null || !condition.isMet()) {
+                return false;
+            }
+        }
+
+        if (request.conditions.minimumBatteryPercentage > 0) {
+            if (!mMinimumBatteryLevelMonitor.isMinimumBatteryMet(
+                    request.conditions.minimumBatteryPercentage)) {
                 return false;
             }
         }
