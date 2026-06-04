@@ -38,4 +38,7 @@ public final class ConditionRegistry {
 
     /** The unique identifier for the device idle condition. */
     public static final String DEVICE_IDLE_ID = "DeviceIdleCondition";
+
+    /** The unique identifier for the minimum battery level condition. */
+    public static final String MINIMUM_BATTERY_LEVEL_ID = "MinimumBatteryLevelCondition";
 }

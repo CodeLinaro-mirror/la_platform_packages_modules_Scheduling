@@ -23,6 +23,8 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 
 import android.content.Context;
 import android.scheduling.RebootClientId;
@@ -60,6 +62,7 @@ public class EngineTest {
         when(mContext.getSystemService(AlarmManager.class)).thenReturn(mAlarmManager);
         when(mContext.getSystemService(TelephonyManager.class)).thenReturn(mTelephonyManager);
         when(mContext.getSystemService(PowerManager.class)).thenReturn(mPowerManager);
+        when(mContext.registerReceiver(any(), any())).thenReturn(null);
         when(mBatteryManager.isCharging()).thenReturn(false);
         when(mAlarmManager.getNextAlarmClock()).thenReturn(null);
         when(mTelephonyManager.getEmergencyCallbackMode()).thenReturn(false);
@@ -372,6 +375,69 @@ public class EngineTest {
         assertEquals(1, result.size());
         assertTrue(result.contains(satisfiedRequest));
         assertFalse(result.contains(unsatisfiedRequest));
+    }
+
+    @Test
+    public void testIsRequestSatisfied_minimumBatteryMet_returnsTrue() {
+        // Arrange
+        RebootRequest request = new RebootRequest();
+        RebootRequestConditions conditions = new RebootRequestConditions();
+        conditions.minimumBatteryPercentage = 20;
+        request.conditions = conditions;
+
+        Intent intent = new Intent(MinimumBatteryLevelMonitor.BATTERY_CHANGED_ACTION);
+        intent.putExtra(BatteryManager.EXTRA_LEVEL, 30);
+        intent.putExtra(BatteryManager.EXTRA_SCALE, 100);
+        intent.putExtra(BatteryManager.EXTRA_PRESENT, true);
+        mEngine.mConditionReceiver.onReceive(mContext, intent);
+
+        // Act & Assert
+        synchronized (mEngine.mLock) {
+            assertTrue("Request should be satisfied when current battery (30) meets minimum required (20)",
+                mEngine.isRequestSatisfied(request));
+        }
+    }
+
+    @Test
+    public void testIsRequestSatisfied_minimumBatteryNotMet_returnsFalse() {
+        // Arrange
+        RebootRequest request = new RebootRequest();
+        RebootRequestConditions conditions = new RebootRequestConditions();
+        conditions.minimumBatteryPercentage = 50;
+        request.conditions = conditions;
+
+        Intent intent = new Intent(MinimumBatteryLevelMonitor.BATTERY_CHANGED_ACTION);
+        intent.putExtra(BatteryManager.EXTRA_LEVEL, 30);
+        intent.putExtra(BatteryManager.EXTRA_SCALE, 100);
+        intent.putExtra(BatteryManager.EXTRA_PRESENT, true);
+        mEngine.mConditionReceiver.onReceive(mContext, intent);
+
+        // Act & Assert
+        synchronized (mEngine.mLock) {
+            assertFalse("Request should not be satisfied when current battery (30) is below minimum required (50)",
+                mEngine.isRequestSatisfied(request));
+        }
+    }
+
+    @Test
+    public void testIsRequestSatisfied_minimumBatteryNotPresent_returnsFalse() {
+        // Arrange
+        RebootRequest request = new RebootRequest();
+        RebootRequestConditions conditions = new RebootRequestConditions();
+        conditions.minimumBatteryPercentage = 30;
+        request.conditions = conditions;
+
+        Intent intent = new Intent(MinimumBatteryLevelMonitor.BATTERY_CHANGED_ACTION);
+        intent.putExtra(BatteryManager.EXTRA_LEVEL, 50);
+        intent.putExtra(BatteryManager.EXTRA_SCALE, 100);
+        intent.putExtra(BatteryManager.EXTRA_PRESENT, false); // battery not present
+        mEngine.mConditionReceiver.onReceive(mContext, intent);
+
+        // Act & Assert
+        synchronized (mEngine.mLock) {
+            assertFalse("Request should not be satisfied if battery is not present",
+                    mEngine.isRequestSatisfied(request));
+        }
     }
 
     static class TestCondition implements Condition {
