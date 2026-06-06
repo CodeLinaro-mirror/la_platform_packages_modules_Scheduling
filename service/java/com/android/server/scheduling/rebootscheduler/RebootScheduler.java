@@ -1,0 +1,347 @@
+/*
+ * Copyright (C) 2026 The Android Open Source Project
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+package com.android.server.scheduling.rebootscheduler;
+
+import android.annotation.Nullable;
+import android.annotation.RequiresFlag;
+import android.app.AlarmManager;
+import android.app.PendingIntent;
+import android.content.BroadcastReceiver;
+import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
+import android.content.pm.PackageManager;
+import android.os.Binder;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.RecoverySystem;
+import android.scheduling.RebootClientId;
+import android.scheduling.RebootRequest;
+import android.util.Log;
+
+import com.android.internal.annotations.GuardedBy;
+import com.android.internal.annotations.VisibleForTesting;
+import com.android.scheduling.flags.Flags;
+
+import java.io.IOException;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.LocalTime;
+import java.time.ZoneId;
+import java.util.List;
+
+/**
+ * Manages the scheduling and execution of system reboots.
+ *
+ * <p>This class contains the main implementation of the reboot scheduling service. It orchestrates
+ * the overall reboot process by maintaining the state of all active reboot requests and scheduling
+ * reboots to occur at an optimal time within the configured reboot window.
+ */
+@RequiresFlag(Flags.FLAG_ENABLE_REBOOT_SCHEDULER_INTERNAL_IMPLEMENTATION)
+public class RebootScheduler implements RebootEvaluationCoordinator.Callback {
+    private static String TAG = "RebootScheduler";
+
+    private static final int DEFAULT_REBOOT_WINDOW_START_HOUR = 2;
+    private static final int DEFAULT_REBOOT_WINDOW_END_HOUR = 4;
+    private static final Duration REBOOT_RETRIAL_TIMEOUT = Duration.ofMinutes(30);
+
+    private static final String ACTION_REBOOT_EVALUATION =
+            "com.android.server.scheduling.rebootscheduler.action.REBOOT_EVALUATION";
+
+    private final Context mContext;
+    private final PackageManager mPackageManager;
+    private final AlarmManager mAlarmManager;
+    private final Handler mMainThreadHandler = new Handler(Looper.getMainLooper());
+
+    @GuardedBy("mRebootEvaluationSchedulingLock")
+    private final RebootRequestTracker mRequestTracker;
+
+    @GuardedBy("mRebootEvaluationSchedulingLock")
+    private @Nullable Instant mMinimumRebootTime = null;
+
+    @GuardedBy("mRebootEvaluationSchedulingLock")
+    private @Nullable RebootWindowGroup mCurrentRebootGroup = null;
+
+    private final RebootEvaluationCoordinator mRebootCoordinator;
+    private final RebootWindow mRebootWindow;
+
+    private final Object mRebootEvaluationSchedulingLock = new Object();
+
+    public RebootScheduler(Context context) {
+        this(
+                context,
+                new RebootWindow(
+                        LocalTime.of(DEFAULT_REBOOT_WINDOW_START_HOUR, 0),
+                        LocalTime.of(DEFAULT_REBOOT_WINDOW_END_HOUR, 0)),
+                new RebootRequestTracker(),
+                null);
+    }
+
+    @VisibleForTesting
+    RebootScheduler(
+            Context context,
+            RebootWindow defaultRebootWindow,
+            RebootRequestTracker requestsTracker,
+            // TODO: Add an Injector class to avoid fixes like this for circular dependencies
+            @Nullable RebootEvaluationCoordinator rebootCoordinator) {
+
+        mContext = context;
+        mPackageManager = context.getPackageManager();
+        mAlarmManager = context.getSystemService(AlarmManager.class);
+        mRebootWindow = defaultRebootWindow;
+        mRebootCoordinator =
+                rebootCoordinator == null
+                        ? new RebootEvaluationCoordinator(context, mMainThreadHandler, this)
+                        : rebootCoordinator;
+        mRequestTracker = requestsTracker;
+
+        registerRebootEvaluationReceiver();
+    }
+
+    /**
+     * Schedules a new reboot request or overrides an existing one for the same client.
+     *
+     * @param request the {@link RebootRequest} containing the client's reboot preferences
+     */
+    public void scheduleReboot(RebootRequest request) {
+        enforcePermissionsForRebootScheduling();
+        enforcePackageValidity(request.clientId.packageName);
+
+        scheduleRebootInternal(request);
+    }
+
+    /**
+     * Cancels an active reboot request for a specific client.
+     *
+     * @param clientId the identifier of the client whose request should be cancelled
+     */
+    public void cancelReboot(RebootClientId clientId) {
+        enforcePermissionsForRebootScheduling();
+        enforcePackageValidity(clientId.packageName);
+
+        cancelRebootInternal(clientId);
+    }
+
+    /**
+     * Schedules a new reboot request or overrides an existing one for the same client.
+     *
+     * <p><b>Warning:</b> This method does not check caller permissions or package validity and is
+     * meant only for internal usage.
+     *
+     * @param request the {@link RebootRequest} containing the client's reboot preferences
+     */
+    void scheduleRebootInternal(RebootRequest request) {
+        setupRebootRequest(request);
+
+        Log.i(TAG, "Client " + request.clientId + " is requesting a reboot " + request);
+        withCleanCallingIdentity(
+                () -> {
+                    synchronized (mRebootEvaluationSchedulingLock) {
+                        // TODO(b/509471115): Persist request tracker new state if needed
+                        mRequestTracker.addRequest(request);
+                        rescheduleNextRebootEvaluation();
+                    }
+                });
+    }
+
+    /**
+     * Cancels an active reboot request for a specific client.
+     *
+     * <p><b>Warning:</b> This method does not check caller permissions or package validity and is
+     * meant only for internal usage.
+     *
+     * @param clientId the identifier of the client whose request should be cancelled
+     */
+    void cancelRebootInternal(RebootClientId clientId) {
+        setupClientId(clientId);
+
+        Log.i(TAG, "Client " + clientId + " is cancelling its request");
+        withCleanCallingIdentity(
+                () -> {
+                    synchronized (mRebootEvaluationSchedulingLock) {
+                        // TODO(b/509471115): Persist request tracker new state if needed
+                        mRequestTracker.removeRequest(clientId);
+                        rescheduleNextRebootEvaluation();
+                    }
+                });
+    }
+
+    @GuardedBy("mRebootEvaluationSchedulingLock")
+    private void rescheduleNextRebootEvaluation() {
+        RebootWindowGroup rebootGroup =
+                mRequestTracker.findEarliestRebootWindowGroup(
+                        mRebootWindow, getDeviceCurrentZoneId(), getMinimumRebootTime());
+
+        cancelPreviousRebootEvaluation();
+        mCurrentRebootGroup = null;
+        if (rebootGroup == null) {
+            Log.i(TAG, "No window reboot request in pending, no reboot evaluation scheduled");
+            return;
+        }
+
+        try {
+            RecoverySystem.prepareForUnattendedUpdate(mContext, "", null);
+        } catch (IOException exception) {
+            // TODO(b/509477647): Refine error handling for unattended reboot capturing
+            Log.e(TAG, "Failed to prepare for unattended reboot", exception);
+            return;
+        }
+
+        mCurrentRebootGroup = rebootGroup;
+        // TODO(b/509476399): Add fuzzing for reboot time
+        long evaluationTimeMillis = rebootGroup.getTimeInterval().getStartTime().toEpochMilli();
+        Log.i(TAG, "Scheduling reboot for " + evaluationTimeMillis + " UTC time");
+        scheduleRebootEvaluationAt(evaluationTimeMillis);
+    }
+
+    private void onRebootEvaluation() {
+        LocalTime currentLocalTime = getCurrentLocalTime();
+        if (!RebootTimeUtils.isTimeInRebootWindow(currentLocalTime, mRebootWindow)) {
+            Log.w(TAG, "Reboot evaluation was triggered outside of the reboot window");
+            synchronized (mRebootEvaluationSchedulingLock) {
+                rescheduleNextRebootEvaluation();
+            }
+            return;
+        }
+
+        try {
+            if (mRebootCoordinator.isExecuting()) {
+                Log.w(
+                        TAG,
+                        "Reboot coordinator is already executing cannot launch another execution");
+                return;
+            }
+            List<RebootRequest> requests;
+            synchronized (mRebootEvaluationSchedulingLock) {
+                requests = mRequestTracker.getAllRebootRequests();
+            }
+            mRebootCoordinator.launch(requests);
+        } catch (Exception exception) {
+            Log.e(TAG, "Failed to launch reboot coordination", exception);
+        }
+    }
+
+    @Override
+    public void onRebootFailed(@RebootEvaluationCoordinator.FailureReason int reason) {
+        // TODO: Handle reboot failures
+        Log.w(TAG, "Reboot evaluation failed with the following error: " + reason);
+    }
+
+    @GuardedBy("mRebootEvaluationSchedulingLock")
+    private void setMinimumRebootTime(@Nullable Instant minimumRebootTime) {
+        mMinimumRebootTime = minimumRebootTime;
+    }
+
+    @GuardedBy("mRebootEvaluationSchedulingLock")
+    private Instant getMinimumRebootTime() {
+        Instant minimumRebootTime = Instant.now();
+        if (mMinimumRebootTime != null && mMinimumRebootTime.isAfter(minimumRebootTime)) {
+            minimumRebootTime = mMinimumRebootTime;
+        }
+        return minimumRebootTime;
+    }
+
+    @GuardedBy("mRebootEvaluationSchedulingLock")
+    private void scheduleRebootEvaluationAt(long timestampMillis) {
+        mAlarmManager.setExactAndAllowWhileIdle(
+                AlarmManager.RTC_WAKEUP, timestampMillis, createRebootEvaluationPendingIntent());
+    }
+
+    @GuardedBy("mRebootEvaluationSchedulingLock")
+    private void cancelPreviousRebootEvaluation() {
+        mAlarmManager.cancel(createRebootEvaluationPendingIntent());
+    }
+
+    private void registerRebootEvaluationReceiver() {
+        BroadcastReceiver receiver =
+                new BroadcastReceiver() {
+                    @Override
+                    public void onReceive(Context context, Intent intent) {
+                        onRebootEvaluation();
+                    }
+                };
+        mContext.registerReceiver(
+                receiver,
+                new IntentFilter(ACTION_REBOOT_EVALUATION),
+                Context.RECEIVER_NOT_EXPORTED);
+    }
+
+    private PendingIntent createRebootEvaluationPendingIntent() {
+        Intent intent = new Intent(ACTION_REBOOT_EVALUATION);
+        intent.setPackage(mContext.getPackageName());
+        return PendingIntent.getBroadcast(mContext, 0, intent, PendingIntent.FLAG_IMMUTABLE);
+    }
+
+    @VisibleForTesting
+    void enforcePermissionsForRebootScheduling() {
+        if (mContext.checkCallingOrSelfPermission(android.Manifest.permission.REBOOT)
+                != PackageManager.PERMISSION_GRANTED) {
+            throw new SecurityException(
+                    "Caller must have "
+                            + android.Manifest.permission.REBOOT
+                            + " for scheduling a reboot.");
+        }
+    }
+
+    @VisibleForTesting
+    void enforcePackageValidity(String packageName) {
+        int callingUid = Binder.getCallingUid();
+
+        int packageUid;
+        try {
+            packageUid = mPackageManager.getPackageUid(packageName, 0);
+        } catch (PackageManager.NameNotFoundException e) {
+            throw new SecurityException("Package " + packageName + " not found", e);
+        }
+
+        if (packageUid != callingUid) {
+            throw new SecurityException(
+                    "Package " + packageName + " does not belong to calling UID " + callingUid);
+        }
+    }
+
+    private void setupRebootRequest(RebootRequest request) {
+        setupClientId(request.clientId);
+        /* The timestamp is set on the system service side, any value written on the client will be
+        ignored and overridden. */
+        request.timestampSeconds = getCurrentTimestampSeconds();
+    }
+
+    private void setupClientId(RebootClientId clientId) {
+        clientId.uid = Binder.getCallingUid();
+    }
+
+    private void withCleanCallingIdentity(Runnable operation) {
+        final long clientIdToken = Binder.clearCallingIdentity();
+        try {
+            operation.run();
+        } finally {
+            Binder.restoreCallingIdentity(clientIdToken);
+        }
+    }
+
+    private static long getCurrentTimestampSeconds() {
+        return System.currentTimeMillis() / 1000;
+    }
+
+    private static LocalTime getCurrentLocalTime() {
+        return Instant.now().atZone(getDeviceCurrentZoneId()).toLocalTime();
+    }
+
+    private static ZoneId getDeviceCurrentZoneId() {
+        return ZoneId.systemDefault();
+    }
+}

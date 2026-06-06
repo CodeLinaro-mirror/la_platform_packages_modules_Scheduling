@@ -21,9 +21,12 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.provider.DeviceConfig;
+import android.annotation.Nullable;
 import android.scheduling.RebootReadinessManager;
 
 import com.android.modules.utils.BasicShellCommandHandler;
+import com.android.scheduling.flags.Flags;
+import com.android.server.scheduling.rebootscheduler.RebootSchedulerShellCommands;
 
 import java.io.PrintWriter;
 import java.time.LocalDateTime;
@@ -37,6 +40,7 @@ class RebootReadinessShellCommand extends BasicShellCommandHandler {
 
     final RebootReadinessManagerService mService;
     final Context mContext;
+    private @Nullable RebootSchedulerShellCommands mRebootSchedulerCommands = null;
 
     // How long to perform reboot readiness checks for.
     private long mTimeoutSecs = TimeUnit.MINUTES.toSeconds(5);
@@ -55,6 +59,10 @@ class RebootReadinessShellCommand extends BasicShellCommandHandler {
     RebootReadinessShellCommand(RebootReadinessManagerService service, Context context) {
         mService = service;
         mContext = context;
+
+        if (Flags.enableRebootSchedulerInternalImplementation()) {
+            mRebootSchedulerCommands = new RebootSchedulerShellCommands(service, this);
+        }
     }
 
     @Override
@@ -76,6 +84,14 @@ class RebootReadinessShellCommand extends BasicShellCommandHandler {
             case "start-readiness-checks":
                 runStartReadinessChecks();
                 break;
+            case "schedule-reboot":
+                if (mRebootSchedulerCommands != null) {
+                    return mRebootSchedulerCommands.runScheduleReboot();
+                }
+            case "cancel-reboot":
+                if (mRebootSchedulerCommands != null) {
+                    return mRebootSchedulerCommands.runCancelReboot();
+                }
             default:
                 return handleDefaultCommands(cmd);
         }
@@ -207,6 +223,9 @@ class RebootReadinessShellCommand extends BasicShellCommandHandler {
         pw.println("        Performs reboot readiness checks for either 5 minutes, or the");
         pw.println("        number of seconds declared by TIMEOUT-SECS. Prints the new reboot");
         pw.println("        readiness state along with a timestamp whenever the state changes.");
+        if (mRebootSchedulerCommands != null) {
+            mRebootSchedulerCommands.onHelp(pw, 4);
+        }
         pw.println();
         pw.println("Additional flags that may be passed:");
         pw.println("    --polling-interval-ms <POLLING-INTERVAL-MS>:");

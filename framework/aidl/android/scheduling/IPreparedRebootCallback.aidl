@@ -13,17 +13,22 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-
 package android.scheduling;
 
-import android.scheduling.IRequestRebootReadinessStatusListener;
+/**
+ * Callback used by listeners to respond to a reboot preparation event.
+ * @hide
+ */
+oneway interface IPreparedRebootCallback {
+    /**
+     * Indicates that the listener is ready for the reboot to proceed.
+     */
+    void onSuccess();
 
-
-/** {@hide} */
-interface IRebootReadinessManager {
-    void markRebootPending(in String callingPackage);
-    void cancelPendingReboot(in String callingPackage);
-    boolean isReadyToReboot();
-    void addRequestRebootReadinessStatusListener(in IRequestRebootReadinessStatusListener listener);
-    void removeRequestRebootReadinessStatusListener(in IRequestRebootReadinessStatusListener listener);
+    /**
+     * Indicates that the listener is not ready.
+     *
+     * @param reason A description of why the preparation failed.
+     */
+    void onFailure(in String reason);
 }

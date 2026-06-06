@@ -1,0 +1,24 @@
+package {
+    default_applicable_licenses: ["Android-Apache-2.0"],
+}
+
+aconfig_declarations {
+    name: "scheduling-non-exported-aconfig-flags",
+    package: "com.android.scheduling.flags",
+    srcs: ["non-exported-flags.aconfig"],
+    container: "com.android.scheduling",
+    exportable: false,
+}
+
+java_aconfig_library {
+    name: "scheduling-non-exported-aconfig-flags-lib",
+    aconfig_declarations: "scheduling-non-exported-aconfig-flags",
+    defaults: ["framework-minus-apex-aconfig-java-defaults"],
+    apex_available: [
+        "com.android.scheduling",
+    ],
+    min_sdk_version: "31",
+    visibility: [
+        "//packages/modules/Scheduling:__subpackages__",
+    ],
+}

@@ -27,11 +27,10 @@ genrule {
     name: "statslog-scheduling-java-gen",
     tools: ["stats-log-api-gen"],
     cmd: "$(location stats-log-api-gen) --java $(out) --module scheduling" +
-         " --javaPackage com.android.server.scheduling --javaClass SchedulingStatsLog" +
-         " --minApiLevel current",
+        " --javaPackage com.android.server.scheduling --javaClass SchedulingStatsLog" +
+        " --minApiLevel current",
     out: ["com/android/server/scheduling/SchedulingStatsLog.java"],
 }
-
 
 java_library {
     name: "scheduling-statsd",
@@ -40,7 +39,7 @@ java_library {
     srcs: [":statslog-scheduling-java-gen"],
     apex_available: [
         "com.android.scheduling",
-    ]
+    ],
 }
 
 java_library {
@@ -64,8 +63,10 @@ java_library {
     static_libs: [
         "modules-utils-handlerexecutor",
         "modules-utils-locallog",
+        "modules-utils-preconditions",
         "modules-utils-shell-command-handler",
         "scheduling-statsd",
+        "scheduling-non-exported-aconfig-flags-lib",
     ],
     jarjar_rules: ":scheduling-jarjar-rules",
     apex_available: [

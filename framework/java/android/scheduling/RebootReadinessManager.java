@@ -18,6 +18,7 @@ package android.scheduling;
 import android.Manifest;
 import android.annotation.CallbackExecutor;
 import android.annotation.CurrentTimeMillisLong;
+import android.annotation.Hide;
 import android.annotation.NonNull;
 import android.annotation.RequiresPermission;
 import android.annotation.SdkConstant;
@@ -49,8 +50,6 @@ import java.util.concurrent.Executor;
  * inform the reboot readiness decision in the case that they are performing important work
  * that should not be interrupted by a reboot. An example of reboot-blocking work is tethering
  * to another device.
- *
- * @hide
  */
 @SystemApi
 @SystemService(Context.REBOOT_READINESS_SERVICE)
@@ -73,7 +72,6 @@ public final class RebootReadinessManager {
      * This is a protected intent that can only be sent by the system.
      *
      * @see #EXTRA_IS_READY_TO_REBOOT
-     * @hide
      */
     @SystemApi
     @SdkConstant(SdkConstant.SdkConstantType.BROADCAST_INTENT_ACTION)
@@ -83,7 +81,6 @@ public final class RebootReadinessManager {
      * A boolean extra used with {@link #ACTION_REBOOT_READY} which indicates if the
      * device is ready to reboot.
      * Will be {@code true} if ready to reboot, {@code false} otherwise.
-     * @hide
      */
     @SystemApi
     public static final String EXTRA_IS_READY_TO_REBOOT =
@@ -93,31 +90,28 @@ public final class RebootReadinessManager {
      * Key used to communicate between {@link RebootReadinessManager} and the system server,
      * indicating the reboot readiness of a component that has registered a
      * {@link RequestRebootReadinessStatusListener}. The associated value is a boolean.
-     *
-     * @hide
      */
+    @Hide
     public static final String IS_REBOOT_READY_KEY = "IS_REBOOT_READY";
 
     /**
      * Key used to communicate between {@link RebootReadinessManager} and the system server,
      * indicating the estimated finish time of the reboot-blocking work of a component that has
      * registered a {@link RequestRebootReadinessStatusListener}. The associated value is a long.
-     *
-     * @hide
      */
+    @Hide
     public static final String ESTIMATED_FINISH_TIME_KEY = "ESTIMATED_FINISH_TIME";
 
     /**
      * Key used to communicate between {@link RebootReadinessManager} and the system server,
      * indicating the identifier of a component that has registered a
      * {@link RequestRebootReadinessStatusListener}. The associated value is a String.
-     *
-     * @hide
      */
+    @Hide
     public static final String SUBSYSTEM_NAME_KEY = "SUBSYSTEM_NAME";
 
 
-    /** {@hide} */
+    @Hide
     public RebootReadinessManager(Context context, IRebootReadinessManager binder) {
         mContext = context;
         mService = binder;
@@ -145,8 +139,6 @@ public final class RebootReadinessManager {
      * subsystem is performing work that should block the reboot. If reboot-blocking work is being
      * performed, this response may indicate the estimated completion time of this work, if that
      * value is known.
-     *
-     * @hide
      */
     @SystemApi
     public static final class RebootReadinessStatus {
