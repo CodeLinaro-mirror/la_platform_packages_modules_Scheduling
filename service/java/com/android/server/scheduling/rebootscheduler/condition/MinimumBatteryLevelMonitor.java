@@ -32,7 +32,7 @@ import java.util.concurrent.atomic.AtomicInteger;
  * battery intents. This class does not implement the {@link Condition} interface as it cannot
  * determine if the minimum battery level is met without external input.
  */
-@RequiresFlag(Flags.FLAG_ENABLE_REBOOT_SCHEDULER_INTERNAL_IMPLEMENTATION)
+@RequiresFlag(Flags.FLAG_ENABLE_REBOOT_SCHEDULER_IMPLEMENTATION)
 public class MinimumBatteryLevelMonitor {
   private static final String TAG = "MinimumBatteryLevelMonitor";
 

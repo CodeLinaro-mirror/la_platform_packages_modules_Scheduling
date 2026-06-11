@@ -19,25 +19,38 @@ import android.annotation.SystemApi;
 import android.app.SystemServiceRegistry;
 import android.content.Context;
 
-/**
- * Class holding initialization code for the Device Scheduling module.
- */
+import com.android.scheduling.flags.Flags;
+
+/** Class holding initialization code for the Device Scheduling module. */
 @SystemApi(client = SystemApi.Client.MODULE_LIBRARIES)
 public class SchedulingFrameworkInitializer {
     private SchedulingFrameworkInitializer() {}
 
     /**
      * Called by {@link SystemServiceRegistry}'s static initializer and registers all Device
-     * Scheduling services to {@link Context}, so that {@link Context#getSystemService} can
-     * return them.
+     * Scheduling services to {@link Context}, so that {@link Context#getSystemService} can return
+     * them.
      *
-     * @throws IllegalStateException if this is called from anywhere besides
-     *     {@link SystemServiceRegistry}
+     * @throws IllegalStateException if this is called from anywhere besides {@link
+     *     SystemServiceRegistry}
      */
     public static void registerServiceWrappers() {
         SystemServiceRegistry.registerContextAwareService(
-                Context.REBOOT_READINESS_SERVICE, RebootReadinessManager.class,
-                (context, service) -> new RebootReadinessManager(context,
-                        IRebootReadinessManager.Stub.asInterface(service)));
+                Context.REBOOT_READINESS_SERVICE,
+                RebootReadinessManager.class,
+                (context, service) ->
+                        new RebootReadinessManager(
+                                context, IRebootReadinessManager.Stub.asInterface(service)));
+
+        if (Flags.enableRebootSchedulerImplementation()) {
+            SystemServiceRegistry.registerContextAwareService(
+                    RebootSchedulerManager.REBOOT_SCHEDULER_SERVICE,
+                    RebootSchedulerManager.class,
+                    (context) -> {
+                        RebootReadinessManager rm =
+                                context.getSystemService(RebootReadinessManager.class);
+                        return rm.createRebootSchedulerManager();
+                    });
+        }
     }
 }

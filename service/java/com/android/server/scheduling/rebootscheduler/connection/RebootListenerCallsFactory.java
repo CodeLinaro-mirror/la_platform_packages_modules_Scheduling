@@ -39,7 +39,7 @@ import java.util.function.Consumer;
  * Factory class for creating {@link OneShotServiceCall} instances that communicate with {@link
  * IRebootSchedulerListener} services.
  */
-@RequiresFlag(Flags.FLAG_ENABLE_REBOOT_SCHEDULER_INTERNAL_IMPLEMENTATION)
+@RequiresFlag(Flags.FLAG_ENABLE_REBOOT_SCHEDULER_IMPLEMENTATION)
 public final class RebootListenerCallsFactory {
 
     /**

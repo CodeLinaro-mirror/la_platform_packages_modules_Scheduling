@@ -34,7 +34,7 @@ import java.io.PrintWriter;
  * <p>This class parses command-line arguments and interfaces directly with the {@link
  * RebootScheduler} to schedule or cancel reboots for testing and administrative purposes.
  */
-@RequiresFlag(Flags.FLAG_ENABLE_REBOOT_SCHEDULER_INTERNAL_IMPLEMENTATION)
+@RequiresFlag(Flags.FLAG_ENABLE_REBOOT_SCHEDULER_IMPLEMENTATION)
 public final class RebootSchedulerShellCommands {
 
     private final RebootScheduler mRebootScheduler;

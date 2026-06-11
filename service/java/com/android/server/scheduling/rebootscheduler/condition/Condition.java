@@ -28,7 +28,7 @@ import java.util.List;
  * Implementations of this interface will be used by the {@link Engine} to monitor the state of the
  * system and determine if a reboot should be performed.
  */
-@RequiresFlag(Flags.FLAG_ENABLE_REBOOT_SCHEDULER_INTERNAL_IMPLEMENTATION)
+@RequiresFlag(Flags.FLAG_ENABLE_REBOOT_SCHEDULER_IMPLEMENTATION)
 public interface Condition {
 
     /**

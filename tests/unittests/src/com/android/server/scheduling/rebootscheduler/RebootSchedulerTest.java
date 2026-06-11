@@ -39,6 +39,7 @@ import android.os.RecoverySystem;
 import android.scheduling.RebootClientId;
 import android.scheduling.RebootRequest;
 import android.scheduling.RebootRequestMode;
+import android.scheduling.RebootWindow;
 
 import androidx.test.InstrumentationRegistry;
 

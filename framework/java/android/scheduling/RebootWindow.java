@@ -13,21 +13,24 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package com.android.server.scheduling.rebootscheduler;
+package android.scheduling;
 
-import android.annotation.RequiresFlag;
+import android.annotation.FlaggedApi;
 import android.annotation.NonNull;
+import android.annotation.SystemApi;
+
 import com.android.scheduling.flags.Flags;
+
 import java.time.LocalTime;
 
-/**
- * Represents a daily time interval during which a reboot can be performed.
- */
-@RequiresFlag(Flags.FLAG_ENABLE_REBOOT_SCHEDULER_INTERNAL_IMPLEMENTATION)
-final class RebootWindow {
+/** Represents a daily time interval during which a reboot can be performed. */
+@FlaggedApi(Flags.FLAG_ENABLE_REBOOT_SCHEDULER_IMPLEMENTATION)
+@SystemApi
+public final class RebootWindow {
     private LocalTime mStartTime;
     private LocalTime mEndTime;
 
+    @SystemApi
     public RebootWindow(@NonNull LocalTime startTime, @NonNull LocalTime endTime) {
         mStartTime = startTime;
         mEndTime = endTime;
@@ -37,6 +40,7 @@ final class RebootWindow {
      * @return the start time of the reboot window.
      */
     @NonNull
+    @SystemApi
     public LocalTime getStartTime() {
         return mStartTime;
     }
@@ -45,16 +49,13 @@ final class RebootWindow {
      * @return the end time of the reboot window.
      */
     @NonNull
+    @SystemApi
     public LocalTime getEndTime() {
         return mEndTime;
     }
 
-
     @Override
     public String toString() {
-        return "RebootWindow{"
-        + "mStartTime=" + mStartTime
-        + ", mEndTime=" + mEndTime
-        + '}';
+        return "RebootWindow{" + "mStartTime=" + mStartTime + ", mEndTime=" + mEndTime + '}';
     }
 }

@@ -20,6 +20,7 @@ import static com.google.common.truth.Truth.assertThat;
 import android.scheduling.RebootClientId;
 import android.scheduling.RebootRequest;
 import android.scheduling.RebootRequestMode;
+import android.scheduling.RebootWindow;
 
 import org.junit.Before;
 import org.junit.Test;

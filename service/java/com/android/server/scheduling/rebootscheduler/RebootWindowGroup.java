@@ -27,7 +27,7 @@ import java.util.Objects;
 /**
  * Represents a group of reboot requests that are scheduled to happen inside the same reboot window.
  */
-@RequiresFlag(Flags.FLAG_ENABLE_REBOOT_SCHEDULER_INTERNAL_IMPLEMENTATION)
+@RequiresFlag(Flags.FLAG_ENABLE_REBOOT_SCHEDULER_IMPLEMENTATION)
 class RebootWindowGroup {
 
     private final UtcTimeInterval mTimeInterval;

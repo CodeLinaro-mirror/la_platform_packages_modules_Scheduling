@@ -17,6 +17,7 @@ package com.android.server.scheduling.rebootscheduler;
 
 import android.annotation.RequiresFlag;
 import android.scheduling.RebootRequest;
+import android.scheduling.RebootWindow;
 
 import com.android.scheduling.flags.Flags;
 import com.android.server.scheduling.rebootscheduler.RebootWindowGroup.UtcTimeInterval;
@@ -29,7 +30,7 @@ import java.time.ZoneId;
 import java.time.ZonedDateTime;
 
 /** Utility class containing helper methods for time calculations related to reboot scheduling. */
-@RequiresFlag(Flags.FLAG_ENABLE_REBOOT_SCHEDULER_INTERNAL_IMPLEMENTATION)
+@RequiresFlag(Flags.FLAG_ENABLE_REBOOT_SCHEDULER_IMPLEMENTATION)
 final class RebootTimeUtils {
 
     /**

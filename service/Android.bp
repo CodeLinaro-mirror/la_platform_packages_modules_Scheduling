@@ -66,7 +66,7 @@ java_library {
         "modules-utils-preconditions",
         "modules-utils-shell-command-handler",
         "scheduling-statsd",
-        "scheduling-non-exported-aconfig-flags-lib",
+        "scheduling-exported-aconfig-flags-lib",
     ],
     jarjar_rules: ":scheduling-jarjar-rules",
     apex_available: [

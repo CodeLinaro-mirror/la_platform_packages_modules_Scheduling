@@ -48,10 +48,14 @@ java_sdk_library {
     name: "framework-scheduling",
     srcs: [":framework-scheduling-sources"],
     defaults: ["framework-module-defaults"],
-    permitted_packages: ["android.scheduling"],
+    permitted_packages: [
+        "android.scheduling",
+        "com.android.scheduling.flags",
+    ],
     impl_library_visibility: ["//packages/modules/Scheduling:__subpackages__"],
     apex_available: [
         "com.android.scheduling",
     ],
+    static_libs: ["scheduling-exported-aconfig-flags-lib"],
     min_sdk_version: "S",
 }

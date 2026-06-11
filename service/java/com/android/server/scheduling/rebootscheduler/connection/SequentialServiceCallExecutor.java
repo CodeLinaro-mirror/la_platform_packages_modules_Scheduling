@@ -35,7 +35,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * @param <S> the type of the service interface for the calls
  * @param <R> the type of the result returned by each call
  */
-@RequiresFlag(Flags.FLAG_ENABLE_REBOOT_SCHEDULER_INTERNAL_IMPLEMENTATION)
+@RequiresFlag(Flags.FLAG_ENABLE_REBOOT_SCHEDULER_IMPLEMENTATION)
 public class SequentialServiceCallExecutor<S, R> {
 
     private final List<? extends OneShotServiceCall<S, R>> mServiceCalls;
