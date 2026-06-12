@@ -35,6 +35,8 @@ import android.os.BatteryManager;
 import android.app.AlarmManager;
 import android.telephony.TelephonyManager;
 import android.os.PowerManager;
+import android.app.usage.StorageStatsManager;
+import android.os.storage.StorageManager;
 
 import org.junit.Before;
 import org.junit.Test;
@@ -49,6 +51,8 @@ public class EngineTest {
     private AlarmManager mAlarmManager;
     private TelephonyManager mTelephonyManager;
     private PowerManager mPowerManager;
+    private StorageStatsManager mStorageStatsManager;
+    private StorageManager mStorageManager;
     private Engine mEngine;
 
     @Before
@@ -58,10 +62,14 @@ public class EngineTest {
         mAlarmManager = mock(AlarmManager.class);
         mTelephonyManager = mock(TelephonyManager.class);
         mPowerManager = mock(PowerManager.class);
+        mStorageStatsManager = mock(StorageStatsManager.class);
+        mStorageManager = mock(StorageManager.class);
         when(mContext.getSystemService(BatteryManager.class)).thenReturn(mBatteryManager);
         when(mContext.getSystemService(AlarmManager.class)).thenReturn(mAlarmManager);
         when(mContext.getSystemService(TelephonyManager.class)).thenReturn(mTelephonyManager);
         when(mContext.getSystemService(PowerManager.class)).thenReturn(mPowerManager);
+        when(mContext.getSystemService(StorageStatsManager.class)).thenReturn(mStorageStatsManager);
+        when(mContext.getSystemService(StorageManager.class)).thenReturn(mStorageManager);
         when(mContext.registerReceiver(any(), any())).thenReturn(null);
         when(mBatteryManager.isCharging()).thenReturn(false);
         when(mAlarmManager.getNextAlarmClock()).thenReturn(null);
@@ -439,6 +447,70 @@ public class EngineTest {
                     mEngine.isRequestSatisfied(request));
         }
     }
+
+    @Test
+    public void testIsRequestSatisfied_minimumStorageSpaceMet_returnsTrue() throws Exception {
+        // Arrange
+        RebootRequest request = new RebootRequest();
+        RebootRequestConditions conditions = new RebootRequestConditions();
+        conditions.minimumSpaceBytes = 100L;
+        request.conditions = conditions;
+
+        java.util.UUID storageUuid = java.util.UUID.randomUUID();
+        when(mStorageManager.getUuidForPath(any(java.io.File.class)))
+                .thenReturn(storageUuid);
+        when(mStorageStatsManager.getFreeBytes(storageUuid)).thenReturn(500L);
+
+        // Act & Assert
+        synchronized (mEngine.mLock) {
+            assertTrue(
+                    "Request should be satisfied when current available storage (500) "
+                            + "meets minimum required (100)",
+                    mEngine.isRequestSatisfied(request));
+        }
+    }
+
+    @Test
+    public void testIsRequestSatisfied_minimumStorageSpaceNotMet_returnsFalse() throws Exception {
+        // Arrange
+        RebootRequest request = new RebootRequest();
+        RebootRequestConditions conditions = new RebootRequestConditions();
+        conditions.minimumSpaceBytes = 1000L;
+        request.conditions = conditions;
+
+        java.util.UUID storageUuid = java.util.UUID.randomUUID();
+        when(mStorageManager.getUuidForPath(any(java.io.File.class)))
+                .thenReturn(storageUuid);
+        when(mStorageStatsManager.getFreeBytes(storageUuid)).thenReturn(500L);
+
+        // Act & Assert
+        synchronized (mEngine.mLock) {
+            assertFalse(
+                    "Request should not be satisfied when current available storage (500) "
+                            + "is below minimum required (1000)",
+                    mEngine.isRequestSatisfied(request));
+        }
+    }
+
+    @Test
+    public void testIsRequestSatisfied_storageSpaceException_returnsFalse() throws Exception {
+        // Arrange
+        RebootRequest request = new RebootRequest();
+        RebootRequestConditions conditions = new RebootRequestConditions();
+        conditions.minimumSpaceBytes = 100L;
+        request.conditions = conditions;
+
+        when(mStorageManager.getUuidForPath(any(java.io.File.class)))
+                .thenThrow(new java.io.IOException("test"));
+
+        // Act & Assert
+        synchronized (mEngine.mLock) {
+            assertFalse(
+                    "Request should not be satisfied if storage check throws exception",
+                    mEngine.isRequestSatisfied(request));
+        }
+    }
+
 
     static class TestCondition implements Condition {
         private final String mAction;

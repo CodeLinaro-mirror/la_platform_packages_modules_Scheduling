@@ -92,6 +92,12 @@ public class Engine {
     final MinimumBatteryLevelMonitor mMinimumBatteryLevelMonitor;
 
     /**
+     * The minimum storage space monitor used to check available storage.
+     */
+    @VisibleForTesting
+    final MinimumStorageSpaceMonitor mMinimumStorageSpaceMonitor;
+
+    /**
      * Broadcast receiver to update the state of the conditions when an intent is received.
      */
     @VisibleForTesting
@@ -122,6 +128,8 @@ public class Engine {
     public Engine(Context context, RequestsMonitorCallback callback) {
         this.mCallback = callback;
         mMinimumBatteryLevelMonitor = new MinimumBatteryLevelMonitor(context);
+        mMinimumStorageSpaceMonitor = new MinimumStorageSpaceMonitor(context);
+
         Condition chargingRequired = ChargingRequiredCondition.create(context);
         mConfigurableConditions.put(chargingRequired.getId(), chargingRequired);
 
@@ -160,6 +168,14 @@ public class Engine {
      * @return A set of reboot requests that satisfy all conditions.
      */
     public Set<RebootRequest> filterEligibleRequests(List<RebootRequest> requests) {
+        synchronized (mLock) {
+            for (Condition condition : mMandatoryConditions) {
+                if (!condition.isMet()) {
+                    return new ArraySet<>();
+                }
+            }
+        }
+
         Set<RebootRequest> eligibleRequests = new ArraySet<>();
         for (RebootRequest request : requests) {
             synchronized (mLock) {
@@ -245,6 +261,13 @@ public class Engine {
         if (request.conditions.minimumBatteryPercentage > 0) {
             if (!mMinimumBatteryLevelMonitor.isMinimumBatteryMet(
                     request.conditions.minimumBatteryPercentage)) {
+                return false;
+            }
+        }
+
+        if (request.conditions.minimumSpaceBytes > 0) {
+            if (!mMinimumStorageSpaceMonitor.isMinimumSpaceMet(
+                    request.conditions.minimumSpaceBytes)) {
                 return false;
             }
         }
