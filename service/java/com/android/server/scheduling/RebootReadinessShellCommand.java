@@ -60,7 +60,7 @@ class RebootReadinessShellCommand extends BasicShellCommandHandler {
         mService = service;
         mContext = context;
 
-        if (Flags.enableRebootSchedulerInternalImplementation()) {
+        if (Flags.enableRebootSchedulerImplementation()) {
             mRebootSchedulerCommands = new RebootSchedulerShellCommands(service, this);
         }
     }

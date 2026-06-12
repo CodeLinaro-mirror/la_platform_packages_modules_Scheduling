@@ -18,8 +18,8 @@ package com.android.server.scheduling.rebootscheduler;
 import static com.google.common.truth.Truth.assertThat;
 
 import android.scheduling.RebootRequest;
+import android.scheduling.RebootWindow;
 
-import com.android.server.scheduling.rebootscheduler.RebootWindow;
 import com.android.server.scheduling.rebootscheduler.RebootWindowGroup.UtcTimeInterval;
 
 import org.junit.Test;

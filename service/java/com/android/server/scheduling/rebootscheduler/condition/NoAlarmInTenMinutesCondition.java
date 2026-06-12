@@ -26,7 +26,7 @@ import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /** Condition to check if there is no alarm set in the next 10 minutes. */
-@RequiresFlag(Flags.FLAG_ENABLE_REBOOT_SCHEDULER_INTERNAL_IMPLEMENTATION)
+@RequiresFlag(Flags.FLAG_ENABLE_REBOOT_SCHEDULER_IMPLEMENTATION)
 public class NoAlarmInTenMinutesCondition implements Condition {
 
     private static final List<String> INTENT_ACTIONS = List.of(

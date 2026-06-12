@@ -56,7 +56,7 @@ import java.util.stream.Collectors;
  * Callback#onRebootFailed} will be called on the main thread. The wake lock will be released once
  * {@code onRebootFailed} finishes.
  */
-@RequiresFlag(Flags.FLAG_ENABLE_REBOOT_SCHEDULER_INTERNAL_IMPLEMENTATION)
+@RequiresFlag(Flags.FLAG_ENABLE_REBOOT_SCHEDULER_IMPLEMENTATION)
 final class RebootEvaluationCoordinator {
 
     static final int FAILURE_REASON_NONE = 0;

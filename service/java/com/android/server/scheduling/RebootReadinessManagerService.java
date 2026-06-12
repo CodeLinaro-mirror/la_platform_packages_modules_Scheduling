@@ -241,7 +241,7 @@ public class RebootReadinessManagerService extends IRebootReadinessManager.Stub 
         }
         mHandler.post(mRebootReadinessLogger::readMetricsPostReboot);
         mContext = context;
-        if (Flags.enableRebootSchedulerInternalImplementation()) {
+        if (Flags.enableRebootSchedulerImplementation()) {
             mRebootScheduler = new RebootScheduler(context);
         } else {
             mRebootScheduler = null;
@@ -364,7 +364,7 @@ public class RebootReadinessManagerService extends IRebootReadinessManager.Stub 
     }
 
     @Override
-    @RequiresFlag(Flags.FLAG_ENABLE_REBOOT_SCHEDULER_INTERNAL_IMPLEMENTATION)
+    @RequiresFlag(Flags.FLAG_ENABLE_REBOOT_SCHEDULER_IMPLEMENTATION)
     public void scheduleReboot(RebootRequest request) {
         if (mRebootScheduler == null) {
             Log.w(TAG, "Reboot scheduler feature is disabled.");
@@ -375,7 +375,7 @@ public class RebootReadinessManagerService extends IRebootReadinessManager.Stub 
     }
 
     @Override
-    @RequiresFlag(Flags.FLAG_ENABLE_REBOOT_SCHEDULER_INTERNAL_IMPLEMENTATION)
+    @RequiresFlag(Flags.FLAG_ENABLE_REBOOT_SCHEDULER_IMPLEMENTATION)
     public void cancelReboot(RebootClientId clientId) {
         if (mRebootScheduler == null) {
             Log.w(TAG, "Reboot scheduler feature is disabled.");
@@ -385,7 +385,7 @@ public class RebootReadinessManagerService extends IRebootReadinessManager.Stub 
         mRebootScheduler.cancelReboot(clientId);
     }
 
-    @RequiresFlag(Flags.FLAG_ENABLE_REBOOT_SCHEDULER_INTERNAL_IMPLEMENTATION)
+    @RequiresFlag(Flags.FLAG_ENABLE_REBOOT_SCHEDULER_IMPLEMENTATION)
     public RebootScheduler getRebootScheduler() {
         return mRebootScheduler;
     }

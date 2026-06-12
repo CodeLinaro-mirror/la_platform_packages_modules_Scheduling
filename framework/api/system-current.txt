@@ -2,6 +2,42 @@
 // - style=java
 package android.scheduling {
 
+  @FlaggedApi("com.android.scheduling.flags.enable_reboot_scheduler_implementation") public final class RebootConditions {
+    method @IntRange(from=0, to=100) public int getMinimumBatteryPercentage();
+    method @IntRange(from=0) public long getMinimumStorageBytes();
+    method public boolean isChargingRequired();
+  }
+
+  @FlaggedApi("com.android.scheduling.flags.enable_reboot_scheduler_implementation") public static final class RebootConditions.Builder {
+    ctor public RebootConditions.Builder();
+    method @NonNull public android.scheduling.RebootConditions build();
+    method @NonNull public android.scheduling.RebootConditions.Builder setChargingRequired(boolean);
+    method @NonNull public android.scheduling.RebootConditions.Builder setMinimumBatteryPercentage(@IntRange(from=0, to=100) int);
+    method @NonNull public android.scheduling.RebootConditions.Builder setMinimumStorageBytes(@IntRange(from=0) long);
+  }
+
+  @FlaggedApi("com.android.scheduling.flags.enable_reboot_scheduler_implementation") public final class RebootParams {
+    method @NonNull public android.scheduling.RebootConditions getConditions();
+    method @Nullable public java.time.Duration getDelay();
+    method public int getMechanism();
+    method public int getMode();
+    method @NonNull public String getReason();
+    method public boolean isPreRebootNotificationRequired();
+    field public static final int REBOOT_MECHANISM_REGULAR_REBOOT = 1; // 0x1
+    field public static final int REBOOT_MECHANISM_RESUME_ON_REBOOT = 0; // 0x0
+    field public static final int REBOOT_MODE_IMMEDIATE_WHEN_READY = 0; // 0x0
+    field public static final int REBOOT_MODE_WITHIN_WINDOW = 1; // 0x1
+  }
+
+  @FlaggedApi("com.android.scheduling.flags.enable_reboot_scheduler_implementation") public static final class RebootParams.Builder {
+    ctor public RebootParams.Builder(@NonNull String, @NonNull android.scheduling.RebootConditions);
+    method @NonNull public android.scheduling.RebootParams build();
+    method @NonNull public android.scheduling.RebootParams.Builder setDelay(@Nullable java.time.Duration);
+    method @NonNull public android.scheduling.RebootParams.Builder setMechanism(int);
+    method @NonNull public android.scheduling.RebootParams.Builder setMode(int);
+    method @NonNull public android.scheduling.RebootParams.Builder setPreRebootNotificationRequired(boolean);
+  }
+
   public final class RebootReadinessManager {
     method @RequiresPermission(android.Manifest.permission.SIGNAL_REBOOT_READINESS) public void addRequestRebootReadinessStatusListener(@NonNull java.util.concurrent.Executor, @NonNull android.scheduling.RebootReadinessManager.RequestRebootReadinessStatusListener);
     method @RequiresPermission(android.Manifest.permission.REBOOT) public void cancelPendingReboot();
@@ -21,6 +57,30 @@ package android.scheduling {
 
   public static interface RebootReadinessManager.RequestRebootReadinessStatusListener {
     method @NonNull public android.scheduling.RebootReadinessManager.RebootReadinessStatus onRequestRebootReadinessStatus();
+  }
+
+  @FlaggedApi("com.android.scheduling.flags.enable_reboot_scheduler_implementation") public abstract class RebootSchedulerListenerService extends android.app.Service {
+    ctor public RebootSchedulerListenerService();
+    method @NonNull public final android.os.IBinder onBind(@Nullable android.content.Intent);
+    method public void onRebootCancelled(@NonNull String);
+    method public void onRebootPrepared(@NonNull String, @NonNull android.os.OutcomeReceiver<Void, android.scheduling.RebootSchedulerListenerService.PrepareRebootException>);
+  }
+
+  @FlaggedApi("com.android.scheduling.flags.enable_reboot_scheduler_implementation") public static class RebootSchedulerListenerService.PrepareRebootException extends RuntimeException {
+    ctor public RebootSchedulerListenerService.PrepareRebootException(@NonNull String);
+  }
+
+  @FlaggedApi("com.android.scheduling.flags.enable_reboot_scheduler_implementation") public final class RebootSchedulerManager {
+    method @RequiresPermission(android.Manifest.permission.REBOOT) public void cancelReboot(@NonNull String);
+    method @Nullable @RequiresPermission(android.Manifest.permission.REBOOT) public android.scheduling.RebootParams getScheduledReboot(@NonNull String);
+    method @NonNull public android.scheduling.RebootWindow getUnifiedRebootWindow();
+    method @RequiresPermission(android.Manifest.permission.REBOOT) public void scheduleReboot(@NonNull android.scheduling.RebootParams, @NonNull String);
+  }
+
+  @FlaggedApi("com.android.scheduling.flags.enable_reboot_scheduler_implementation") public final class RebootWindow {
+    ctor public RebootWindow(@NonNull java.time.LocalTime, @NonNull java.time.LocalTime);
+    method @NonNull public java.time.LocalTime getEndTime();
+    method @NonNull public java.time.LocalTime getStartTime();
   }
 
 }

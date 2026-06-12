@@ -1,0 +1,10 @@
+package: "com.android.scheduling.flags"
+container: "com.android.scheduling"
+
+flag {
+  name: "enable_reboot_scheduler_implementation"
+  is_exported: true
+  namespace: "sudo"
+  description: "Enables reboot scheduler implementation"
+  bug: "367718733"
+}

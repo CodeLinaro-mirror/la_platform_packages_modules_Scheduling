@@ -2,6 +2,10 @@
 // - style=java
 package android.scheduling {
 
+  @FlaggedApi("com.android.scheduling.flags.enable_reboot_scheduler_implementation") public final class RebootSchedulerManager {
+    method @RequiresPermission(android.Manifest.permission.REBOOT) public void setUnifiedRebootWindow(@NonNull android.scheduling.RebootWindow);
+  }
+
   public class SchedulingFrameworkInitializer {
     method public static void registerServiceWrappers();
   }

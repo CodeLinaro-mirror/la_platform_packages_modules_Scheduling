@@ -21,6 +21,7 @@ import android.annotation.RequiresFlag;
 import android.scheduling.RebootClientId;
 import android.scheduling.RebootRequest;
 import android.scheduling.RebootRequestMode;
+import android.scheduling.RebootWindow;
 
 import com.android.scheduling.flags.Flags;
 import com.android.server.scheduling.rebootscheduler.RebootWindowGroup.UtcTimeInterval;
@@ -39,7 +40,7 @@ import java.util.TreeSet;
  * new request while an existing one is still active, the previous request will be overridden by the
  * new one.
  */
-@RequiresFlag(Flags.FLAG_ENABLE_REBOOT_SCHEDULER_INTERNAL_IMPLEMENTATION)
+@RequiresFlag(Flags.FLAG_ENABLE_REBOOT_SCHEDULER_IMPLEMENTATION)
 class RebootRequestTracker {
     private TreeSet<RebootRequest> mImmediateRequests =
             new TreeSet<>(RebootRequestTracker::compareImmediateRequests);

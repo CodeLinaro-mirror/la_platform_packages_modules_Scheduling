@@ -20,7 +20,7 @@ import android.annotation.RequiresFlag;
 import com.android.scheduling.flags.Flags;
 
 /** Registry keeping track of all condition identifiers. */
-@RequiresFlag(Flags.FLAG_ENABLE_REBOOT_SCHEDULER_INTERNAL_IMPLEMENTATION)
+@RequiresFlag(Flags.FLAG_ENABLE_REBOOT_SCHEDULER_IMPLEMENTATION)
 public final class ConditionRegistry {
     private ConditionRegistry() {}
 

@@ -44,7 +44,7 @@ import java.util.Set;
  * condition lists, and actively monitor the system state to trigger a callback when a
  * reboot becomes feasible.
  */
-@RequiresFlag(Flags.FLAG_ENABLE_REBOOT_SCHEDULER_INTERNAL_IMPLEMENTATION)
+@RequiresFlag(Flags.FLAG_ENABLE_REBOOT_SCHEDULER_IMPLEMENTATION)
 public class Engine {
     /**
      * Callback to notify the scheduler when a reboot is ready to be executed

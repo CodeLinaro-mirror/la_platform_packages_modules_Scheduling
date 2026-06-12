@@ -31,6 +31,7 @@ import android.os.RecoverySystem;
 import android.scheduling.RebootClientId;
 import android.scheduling.RebootRequest;
 import android.util.Log;
+import android.scheduling.RebootWindow;
 
 import com.android.internal.annotations.GuardedBy;
 import com.android.internal.annotations.VisibleForTesting;
@@ -50,7 +51,7 @@ import java.util.List;
  * the overall reboot process by maintaining the state of all active reboot requests and scheduling
  * reboots to occur at an optimal time within the configured reboot window.
  */
-@RequiresFlag(Flags.FLAG_ENABLE_REBOOT_SCHEDULER_INTERNAL_IMPLEMENTATION)
+@RequiresFlag(Flags.FLAG_ENABLE_REBOOT_SCHEDULER_IMPLEMENTATION)
 public class RebootScheduler implements RebootEvaluationCoordinator.Callback {
     private static String TAG = "RebootScheduler";
 

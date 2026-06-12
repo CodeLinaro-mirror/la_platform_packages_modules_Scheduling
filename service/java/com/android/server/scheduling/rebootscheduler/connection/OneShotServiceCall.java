@@ -48,7 +48,7 @@ import java.util.function.Consumer;
  * @param <S> the type of the service interface
  * @param <R> the type of the result returned by the remote method
  */
-@RequiresFlag(Flags.FLAG_ENABLE_REBOOT_SCHEDULER_INTERNAL_IMPLEMENTATION)
+@RequiresFlag(Flags.FLAG_ENABLE_REBOOT_SCHEDULER_IMPLEMENTATION)
 public abstract class OneShotServiceCall<S, R> {
     private static final String TAG = "OneShotServiceCall";
     // TODO(b/514667814): Refine timeout value
