@@ -23,23 +23,14 @@ filegroup {
     ],
 }
 
-genrule {
-    name: "statslog-scheduling-java-gen",
-    tools: ["stats-log-api-gen"],
-    cmd: "$(location stats-log-api-gen) --java $(out) --module scheduling" +
-        " --javaPackage com.android.server.scheduling --javaClass SchedulingStatsLog" +
-        " --minApiLevel current",
-    out: ["com/android/server/scheduling/SchedulingStatsLog.java"],
-}
-
-java_library {
+java_stats_log_library {
     name: "scheduling-statsd",
+    module_name: "scheduling",
+    package_name: "com.android.server.scheduling",
+    class_name: "SchedulingStatsLog",
     sdk_version: "system_current",
     min_sdk_version: "31",
-    srcs: [":statslog-scheduling-java-gen"],
-    apex_available: [
-        "com.android.scheduling",
-    ],
+    apex_available: ["com.android.scheduling"],
 }
 
 java_library {
