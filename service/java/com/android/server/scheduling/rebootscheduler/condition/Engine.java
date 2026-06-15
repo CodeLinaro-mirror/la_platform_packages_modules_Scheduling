@@ -133,6 +133,9 @@ public class Engine {
         Condition chargingRequired = ChargingRequiredCondition.create(context);
         mConfigurableConditions.put(chargingRequired.getId(), chargingRequired);
 
+        Condition networkAvailability = NetworkAvailabilityCondition.create(context);
+        mConfigurableConditions.put(networkAvailability.getId(), networkAvailability);
+
         mMandatoryConditions.add(
                 NoAlarmInTenMinutesCondition.create(context));
         mMandatoryConditions.add(
@@ -241,11 +244,19 @@ public class Engine {
 
     @VisibleForTesting
     @GuardedBy("mLock")
-    // TODO: vdatcu - Add support for network conditions and RebootRequestMechanism.
     boolean isRequestSatisfied(RebootRequest request) {
         if (request == null) {
             return false;
         }
+
+        if (request.mechanism == RebootRequestMechanism.RESUME_ON_REBOOT) {
+            Condition condition = mConfigurableConditions.
+                get(ConditionRegistry.NETWORK_AVAILABILITY_ID);
+            if (condition == null || !condition.isMet()) {
+                return false;
+            }
+        }
+
         if (request.conditions == null) {
             return true;
         }

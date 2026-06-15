@@ -44,5 +44,8 @@ public final class ConditionRegistry {
 
     /** The unique identifier for the minimum storage space condition. */
     public static final String MINIMUM_STORAGE_SPACE_ID = "MinimumStorageSpaceCondition";
+
+    /** The unique identifier for the network availability condition. */
+    public static final String NETWORK_AVAILABILITY_ID = "NetworkAvailabilityCondition";
 }
 
