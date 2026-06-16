@@ -69,7 +69,7 @@ public class ChargingRequiredCondition implements Condition {
     }
 
     @Override
-    public String getId() {
-        return ConditionRegistry.CHARGING_REQUIRED_ID;
+    public ConditionIdentifier getId() {
+        return ConditionIdentifier.CHARGING_REQUIRED;
     }
 }

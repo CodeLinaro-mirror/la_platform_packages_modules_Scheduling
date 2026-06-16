@@ -81,7 +81,7 @@ public class Engine {
      */
     @VisibleForTesting
     @GuardedBy("mLock")
-    final Map<String, Condition> mConfigurableConditions = new ArrayMap<>();
+    final Map<ConditionIdentifier, Condition> mConfigurableConditions = new ArrayMap<>();
 
     /**
      * The minimum battery level monitor used to check the current battery level. This is kept
@@ -251,7 +251,7 @@ public class Engine {
 
         if (request.mechanism == RebootRequestMechanism.RESUME_ON_REBOOT) {
             Condition condition = mConfigurableConditions.
-                get(ConditionRegistry.NETWORK_AVAILABILITY_ID);
+                get(ConditionIdentifier.NETWORK_AVAILABILITY);
             if (condition == null || !condition.isMet()) {
                 return false;
             }
@@ -263,7 +263,7 @@ public class Engine {
 
         if (request.conditions.isChargingRequired) {
             Condition condition = mConfigurableConditions.
-                get(ConditionRegistry.CHARGING_REQUIRED_ID);
+                get(ConditionIdentifier.CHARGING_REQUIRED);
             if (condition == null || !condition.isMet()) {
                 return false;
             }

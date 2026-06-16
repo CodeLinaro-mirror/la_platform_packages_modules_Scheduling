@@ -77,7 +77,7 @@ public class DeviceNotInSosModeCondition implements Condition {
     }
 
     @Override
-    public String getId() {
-        return ConditionRegistry.DEVICE_NOT_IN_SOS_MODE_ID;
+    public ConditionIdentifier getId() {
+        return ConditionIdentifier.DEVICE_NOT_IN_SOS_MODE;
     }
 }

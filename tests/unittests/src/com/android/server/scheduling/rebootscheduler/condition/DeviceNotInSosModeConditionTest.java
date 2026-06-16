@@ -99,7 +99,7 @@ public class DeviceNotInSosModeConditionTest {
         Condition condition = DeviceNotInSosModeCondition.create(mContext);
 
         // Act & Assert
-        assertEquals(ConditionRegistry.DEVICE_NOT_IN_SOS_MODE_ID, condition.getId());
+        assertEquals(ConditionIdentifier.DEVICE_NOT_IN_SOS_MODE, condition.getId());
     }
 
     @Test

@@ -119,7 +119,7 @@ public class NoAlarmInTenMinutesConditionTest {
         Condition condition = NoAlarmInTenMinutesCondition.create(mContext);
 
         // Act & Assert
-        assertEquals(ConditionRegistry.NO_ALARM_IN_TEN_MINUTES_ID, condition.getId());
+        assertEquals(ConditionIdentifier.NO_ALARM_IN_TEN_MINUTES, condition.getId());
     }
 
     @Test

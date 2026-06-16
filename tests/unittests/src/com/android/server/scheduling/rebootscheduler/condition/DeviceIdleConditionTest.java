@@ -127,7 +127,7 @@ public class DeviceIdleConditionTest {
         Condition condition = DeviceIdleCondition.create(mContext);
 
         // Act & Assert
-        assertEquals(ConditionRegistry.DEVICE_IDLE_ID, condition.getId());
+        assertEquals(ConditionIdentifier.DEVICE_IDLE, condition.getId());
     }
 
     @Test

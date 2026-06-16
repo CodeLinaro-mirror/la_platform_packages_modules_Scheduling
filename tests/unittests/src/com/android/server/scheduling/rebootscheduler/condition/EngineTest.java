@@ -103,7 +103,7 @@ public class EngineTest {
         TestCondition condition = new TestCondition("TEST_ACTION");
         synchronized (mEngine.mLock) {
             mEngine.mConfigurableConditions.clear();
-            mEngine.mConfigurableConditions.put("TEST_CONDITION", condition);
+            mEngine.mConfigurableConditions.put(ConditionIdentifier.CHARGING_REQUIRED, condition);
         }
 
         Intent intent = new Intent("TEST_ACTION");
@@ -117,7 +117,7 @@ public class EngineTest {
         TestCondition condition = new TestCondition("TEST_ACTION");
         synchronized (mEngine.mLock) {
             mEngine.mConfigurableConditions.clear();
-            mEngine.mConfigurableConditions.put("TEST_CONDITION", condition);
+            mEngine.mConfigurableConditions.put(ConditionIdentifier.CHARGING_REQUIRED, condition);
         }
 
         Intent intent = new Intent("UNRELATED_ACTION");
@@ -133,7 +133,7 @@ public class EngineTest {
         Condition batteryCondition;
         synchronized (mEngine.mLock) {
             batteryCondition = mEngine.mConfigurableConditions.
-                get(ConditionRegistry.CHARGING_REQUIRED_ID);
+                get(ConditionIdentifier.CHARGING_REQUIRED);
         }
         assertTrue("ChargingRequiredCondition should be registered", batteryCondition != null);
         assertFalse("Charging condition should not be met initially", batteryCondition.isMet());
@@ -157,7 +157,7 @@ public class EngineTest {
         Condition batteryCondition;
         synchronized (engine.mLock) {
             batteryCondition = engine.mConfigurableConditions.
-                get(ConditionRegistry.CHARGING_REQUIRED_ID);
+                get(ConditionIdentifier.CHARGING_REQUIRED);
         }
         assertTrue("ChargingRequiredCondition should be registered", batteryCondition != null);
         assertTrue(
@@ -553,8 +553,8 @@ public class EngineTest {
         }
 
         @Override
-        public String getId() {
-            return "TEST_CONDITION";
+        public ConditionIdentifier getId() {
+            return ConditionIdentifier.CHARGING_REQUIRED;
         }
     }
 

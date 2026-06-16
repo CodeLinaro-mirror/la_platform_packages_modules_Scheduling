@@ -123,7 +123,7 @@ public class NetworkAvailabilityCondition implements Condition {
     }
 
     @Override
-    public String getId() {
-        return ConditionRegistry.NETWORK_AVAILABILITY_ID;
+    public ConditionIdentifier getId() {
+        return ConditionIdentifier.NETWORK_AVAILABILITY;
     }
 }

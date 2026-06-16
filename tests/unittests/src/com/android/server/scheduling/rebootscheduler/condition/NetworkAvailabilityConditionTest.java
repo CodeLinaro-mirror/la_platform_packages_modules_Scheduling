@@ -200,7 +200,7 @@ public class NetworkAvailabilityConditionTest {
     @Test
     public void testGetId() {
         Condition condition = NetworkAvailabilityCondition.create(mContext);
-        assertEquals(ConditionRegistry.NETWORK_AVAILABILITY_ID, condition.getId());
+        assertEquals(ConditionIdentifier.NETWORK_AVAILABILITY, condition.getId());
     }
 
     @Test

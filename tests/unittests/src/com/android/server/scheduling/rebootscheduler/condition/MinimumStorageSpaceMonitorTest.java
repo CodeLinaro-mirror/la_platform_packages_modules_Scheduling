@@ -54,7 +54,7 @@ public class MinimumStorageSpaceMonitorTest {
         when(mContext.getSystemService(StorageManager.class))
                 .thenReturn(mStorageManager);
         MinimumStorageSpaceMonitor monitor = new MinimumStorageSpaceMonitor(mContext);
-        assertEquals(ConditionRegistry.MINIMUM_STORAGE_SPACE_ID, monitor.getId());
+        assertEquals(ConditionIdentifier.MINIMUM_STORAGE_SPACE, monitor.getId());
     }
 
     @Test
