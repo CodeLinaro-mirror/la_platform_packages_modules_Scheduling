@@ -41,4 +41,8 @@ public final class ConditionRegistry {
 
     /** The unique identifier for the minimum battery level condition. */
     public static final String MINIMUM_BATTERY_LEVEL_ID = "MinimumBatteryLevelCondition";
+
+    /** The unique identifier for the minimum storage space condition. */
+    public static final String MINIMUM_STORAGE_SPACE_ID = "MinimumStorageSpaceCondition";
 }
+
