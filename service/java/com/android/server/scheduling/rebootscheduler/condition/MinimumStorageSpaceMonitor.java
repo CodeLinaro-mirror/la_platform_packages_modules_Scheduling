@@ -54,8 +54,8 @@ public class MinimumStorageSpaceMonitor {
     /**
      * Returns the unique identifier for this monitor.
      */
-    public String getId() {
-        return ConditionRegistry.MINIMUM_STORAGE_SPACE_ID;
+    public ConditionIdentifier getId() {
+        return ConditionIdentifier.MINIMUM_STORAGE_SPACE;
     }
 
     /**

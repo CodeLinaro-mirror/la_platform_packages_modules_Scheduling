@@ -37,6 +37,9 @@ import android.telephony.TelephonyManager;
 import android.os.PowerManager;
 import android.app.usage.StorageStatsManager;
 import android.os.storage.StorageManager;
+import android.net.ConnectivityManager;
+import android.net.Network;
+import android.net.NetworkCapabilities;
 
 import org.junit.Before;
 import org.junit.Test;
@@ -53,6 +56,7 @@ public class EngineTest {
     private PowerManager mPowerManager;
     private StorageStatsManager mStorageStatsManager;
     private StorageManager mStorageManager;
+    private ConnectivityManager mConnectivityManager;
     private Engine mEngine;
 
     @Before
@@ -64,12 +68,25 @@ public class EngineTest {
         mPowerManager = mock(PowerManager.class);
         mStorageStatsManager = mock(StorageStatsManager.class);
         mStorageManager = mock(StorageManager.class);
+        mConnectivityManager = mock(ConnectivityManager.class);
         when(mContext.getSystemService(BatteryManager.class)).thenReturn(mBatteryManager);
         when(mContext.getSystemService(AlarmManager.class)).thenReturn(mAlarmManager);
         when(mContext.getSystemService(TelephonyManager.class)).thenReturn(mTelephonyManager);
         when(mContext.getSystemService(PowerManager.class)).thenReturn(mPowerManager);
         when(mContext.getSystemService(StorageStatsManager.class)).thenReturn(mStorageStatsManager);
         when(mContext.getSystemService(StorageManager.class)).thenReturn(mStorageManager);
+        when(mContext.getSystemService(ConnectivityManager.class)).thenReturn(mConnectivityManager);
+
+        Network mockNetwork = mock(Network.class);
+        when(mConnectivityManager.getAllNetworks()).thenReturn(new Network[] { mockNetwork });
+        NetworkCapabilities mockCaps = mock(NetworkCapabilities.class);
+        when(mockCaps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)).thenReturn(true);
+        when(mockCaps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)).thenReturn(true);
+        when(mockCaps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)).thenReturn(true);
+        when(mockCaps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_RESTRICTED)).
+            thenReturn(true);
+        when(mConnectivityManager.getNetworkCapabilities(mockNetwork)).thenReturn(mockCaps);
+
         when(mContext.registerReceiver(any(), any())).thenReturn(null);
         when(mBatteryManager.isCharging()).thenReturn(false);
         when(mAlarmManager.getNextAlarmClock()).thenReturn(null);
@@ -86,7 +103,7 @@ public class EngineTest {
         TestCondition condition = new TestCondition("TEST_ACTION");
         synchronized (mEngine.mLock) {
             mEngine.mConfigurableConditions.clear();
-            mEngine.mConfigurableConditions.put("TEST_CONDITION", condition);
+            mEngine.mConfigurableConditions.put(ConditionIdentifier.CHARGING_REQUIRED, condition);
         }
 
         Intent intent = new Intent("TEST_ACTION");
@@ -100,7 +117,7 @@ public class EngineTest {
         TestCondition condition = new TestCondition("TEST_ACTION");
         synchronized (mEngine.mLock) {
             mEngine.mConfigurableConditions.clear();
-            mEngine.mConfigurableConditions.put("TEST_CONDITION", condition);
+            mEngine.mConfigurableConditions.put(ConditionIdentifier.CHARGING_REQUIRED, condition);
         }
 
         Intent intent = new Intent("UNRELATED_ACTION");
@@ -116,7 +133,7 @@ public class EngineTest {
         Condition batteryCondition;
         synchronized (mEngine.mLock) {
             batteryCondition = mEngine.mConfigurableConditions.
-                get(ConditionRegistry.CHARGING_REQUIRED_ID);
+                get(ConditionIdentifier.CHARGING_REQUIRED);
         }
         assertTrue("ChargingRequiredCondition should be registered", batteryCondition != null);
         assertFalse("Charging condition should not be met initially", batteryCondition.isMet());
@@ -140,7 +157,7 @@ public class EngineTest {
         Condition batteryCondition;
         synchronized (engine.mLock) {
             batteryCondition = engine.mConfigurableConditions.
-                get(ConditionRegistry.CHARGING_REQUIRED_ID);
+                get(ConditionIdentifier.CHARGING_REQUIRED);
         }
         assertTrue("ChargingRequiredCondition should be registered", batteryCondition != null);
         assertTrue(
@@ -536,8 +553,51 @@ public class EngineTest {
         }
 
         @Override
-        public String getId() {
-            return "TEST_CONDITION";
+        public ConditionIdentifier getId() {
+            return ConditionIdentifier.CHARGING_REQUIRED;
+        }
+    }
+
+    @Test
+    public void testIsRequestSatisfied_networkAvailable_returnsTrue() {
+        RebootRequest request = new RebootRequest();
+        request.mechanism = android.scheduling.RebootRequestMechanism.RESUME_ON_REBOOT;
+        request.conditions = null;
+
+        synchronized (mEngine.mLock) {
+            assertTrue("RESUME_ON_REBOOT request should be satisfied when network is available",
+                    mEngine.isRequestSatisfied(request));
+        }
+    }
+
+    @Test
+    public void testIsRequestSatisfied_networkNotAvailable_returnsFalse() {
+        RebootRequest request = new RebootRequest();
+        request.mechanism = android.scheduling.RebootRequestMechanism.RESUME_ON_REBOOT;
+        request.conditions = null;
+
+        when(mConnectivityManager.getAllNetworks()).thenReturn(new Network[0]);
+        // Re-create engine to pick up new network state
+        Engine engine = new Engine(mContext, requests -> {});
+
+        synchronized (engine.mLock) {
+            assertFalse("RESUME_ON_REBOOT request should not be satisfied when network is not available",
+                    engine.isRequestSatisfied(request));
+        }
+    }
+
+    @Test
+    public void testIsRequestSatisfied_regularReboot_ignoresNetworkCondition() {
+        RebootRequest request = new RebootRequest();
+        request.mechanism = android.scheduling.RebootRequestMechanism.REGULAR_REBOOT;
+        request.conditions = null;
+
+        when(mConnectivityManager.getAllNetworks()).thenReturn(new Network[0]);
+        Engine engine = new Engine(mContext, requests -> {});
+
+        synchronized (engine.mLock) {
+            assertTrue("REGULAR_REBOOT request should ignore network condition",
+                    engine.isRequestSatisfied(request));
         }
     }
 }

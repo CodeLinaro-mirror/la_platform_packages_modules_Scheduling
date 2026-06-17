@@ -106,7 +106,7 @@ public class DeviceIdleCondition implements Condition {
     }
 
     @Override
-    public String getId() {
-        return ConditionRegistry.DEVICE_IDLE_ID;
+    public ConditionIdentifier getId() {
+        return ConditionIdentifier.DEVICE_IDLE;
     }
 }

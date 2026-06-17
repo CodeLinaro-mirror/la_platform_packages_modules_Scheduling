@@ -54,8 +54,8 @@ public class MinimumBatteryLevelMonitor {
   }
 
   /** Returns the unique identifier for this monitor. */
-  public static String getId() {
-    return ConditionRegistry.MINIMUM_BATTERY_LEVEL_ID;
+  public static ConditionIdentifier getId() {
+    return ConditionIdentifier.MINIMUM_BATTERY_LEVEL;
   }
 
   /**

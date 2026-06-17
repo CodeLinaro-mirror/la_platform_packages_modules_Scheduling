@@ -112,7 +112,7 @@ public class DeviceNotInCallConditionTest {
         Condition condition = DeviceNotInCallCondition.create(mContext);
 
         // Act & Assert
-        assertEquals(ConditionRegistry.DEVICE_NOT_IN_CALL_ID, condition.getId());
+        assertEquals(ConditionIdentifier.DEVICE_NOT_IN_CALL, condition.getId());
     }
 
     @Test

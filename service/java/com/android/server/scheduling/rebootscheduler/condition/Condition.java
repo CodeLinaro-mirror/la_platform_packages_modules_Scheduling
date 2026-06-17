@@ -59,7 +59,7 @@ public interface Condition {
     /**
      * Returns the unique identifier for this condition.
      *
-     * @return The condition's unique string ID.
+     * @return The condition's unique ID.
      */
-    String getId();
+    ConditionIdentifier getId();
 }

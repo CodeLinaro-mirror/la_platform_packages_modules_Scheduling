@@ -81,7 +81,7 @@ public class Engine {
      */
     @VisibleForTesting
     @GuardedBy("mLock")
-    final Map<String, Condition> mConfigurableConditions = new ArrayMap<>();
+    final Map<ConditionIdentifier, Condition> mConfigurableConditions = new ArrayMap<>();
 
     /**
      * The minimum battery level monitor used to check the current battery level. This is kept
@@ -132,6 +132,9 @@ public class Engine {
 
         Condition chargingRequired = ChargingRequiredCondition.create(context);
         mConfigurableConditions.put(chargingRequired.getId(), chargingRequired);
+
+        Condition networkAvailability = NetworkAvailabilityCondition.create(context);
+        mConfigurableConditions.put(networkAvailability.getId(), networkAvailability);
 
         mMandatoryConditions.add(
                 NoAlarmInTenMinutesCondition.create(context));
@@ -241,18 +244,26 @@ public class Engine {
 
     @VisibleForTesting
     @GuardedBy("mLock")
-    // TODO: vdatcu - Add support for network conditions and RebootRequestMechanism.
     boolean isRequestSatisfied(RebootRequest request) {
         if (request == null) {
             return false;
         }
+
+        if (request.mechanism == RebootRequestMechanism.RESUME_ON_REBOOT) {
+            Condition condition = mConfigurableConditions.
+                get(ConditionIdentifier.NETWORK_AVAILABILITY);
+            if (condition == null || !condition.isMet()) {
+                return false;
+            }
+        }
+
         if (request.conditions == null) {
             return true;
         }
 
         if (request.conditions.isChargingRequired) {
             Condition condition = mConfigurableConditions.
-                get(ConditionRegistry.CHARGING_REQUIRED_ID);
+                get(ConditionIdentifier.CHARGING_REQUIRED);
             if (condition == null || !condition.isMet()) {
                 return false;
             }
