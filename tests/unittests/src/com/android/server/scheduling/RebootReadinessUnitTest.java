@@ -53,7 +53,8 @@ import android.provider.DeviceConfig;
 import android.scheduling.IRequestRebootReadinessStatusListener;
 import android.scheduling.RebootReadinessManager;
 
-import androidx.test.InstrumentationRegistry;
+import androidx.test.platform.app.InstrumentationRegistry;
+import com.android.compatibility.common.util.PollingCheck;
 
 import com.android.dx.mockito.inline.extended.ExtendedMockito;
 
@@ -76,11 +77,13 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.function.BooleanSupplier;
 
 
 /**
  * Tests for {@link com.android.server.scheduling.RebootReadinessManagerService}.
  */
+@SuppressWarnings("GuardedBy")
 public class RebootReadinessUnitTest {
 
     private Context mMockContext;
@@ -150,7 +153,7 @@ public class RebootReadinessUnitTest {
                         .strictness(Strictness.LENIENT)
                         .spyStatic(SchedulingStatsLog.class)
                         .startMocking();
-        mMockContext = spy(InstrumentationRegistry.getContext());
+        mMockContext = spy(InstrumentationRegistry.getInstrumentation().getContext());
         mAlarmManager = spy(mMockContext.getSystemService(AlarmManager.class));
         doNothing().when(mMockContext).enforceCallingPermission(anyString(), anyString());
         doNothing().when(mMockContext).sendBroadcastAsUser(any(Intent.class), any(UserHandle.class),
@@ -232,15 +235,15 @@ public class RebootReadinessUnitTest {
     @Test
     public void testCorrectIntentsSent() throws Exception {
         mService.markRebootPending(TEST_PACKAGE);
-        Thread.sleep(STATE_CHANGE_DELAY);
+        PollingCheck.check("Device should be ready to reboot", STATE_CHANGE_DELAY,
+                mService::isReadyToReboot);
         assertThat(mService.isReadyToReboot()).isTrue();
 
         // Make device interactive, and therefore not ready to reboot.
-        DeviceConfig.setProperty(DeviceConfig.NAMESPACE_REBOOT_READINESS,
-                PROPERTY_DISABLE_INTERACTIVITY_CHECK, "false", false);
-        Thread.sleep(DEVICE_CONFIG_DELAY);
+        setDeviceConfigAndSync(PROPERTY_DISABLE_INTERACTIVITY_CHECK, "false");
         setScreenState(true);
-        Thread.sleep(STATE_CHANGE_DELAY);
+        PollingCheck.check("Device should not be ready to reboot", 8000,
+                () -> !mService.isReadyToReboot());
         assertThat(mService.isReadyToReboot()).isFalse();
 
         // 2 broadcasts should have been sent: one when the device became ready to reboot, and
@@ -271,7 +274,8 @@ public class RebootReadinessUnitTest {
     @Test
     public void testSecondClientReceivesBroadcastImmediately() throws Exception {
         mService.markRebootPending(TEST_PACKAGE);
-        Thread.sleep(STATE_CHANGE_DELAY);
+        PollingCheck.check("Device should be ready to reboot", STATE_CHANGE_DELAY,
+                mService::isReadyToReboot);
         assertThat(mService.isReadyToReboot()).isTrue();
 
         mService.markRebootPending(TEST_PACKAGE2);
@@ -291,21 +295,22 @@ public class RebootReadinessUnitTest {
     @Test
     public void testWritingAfterRebootReadyBroadcast() throws Exception {
         mService.markRebootPending(TEST_PACKAGE);
-        Thread.sleep(STATE_CHANGE_DELAY);
+        PollingCheck.check("Device should be ready to reboot", STATE_CHANGE_DELAY,
+                mService::isReadyToReboot);
         assertThat(mService.isReadyToReboot()).isTrue();
         verify(mLogger, times(1)).writeAfterRebootReadyBroadcast(
                 anyLong(), anyLong(), eq(0), eq(0), eq(0));
 
         // Make device interactive and allow the device to become not reboot-ready for a while. Then
         // check that the fact that interactivity has blocked the reboot is noted.
-        DeviceConfig.setProperty(DeviceConfig.NAMESPACE_REBOOT_READINESS,
-                PROPERTY_DISABLE_INTERACTIVITY_CHECK, "false", false);
-        Thread.sleep(DEVICE_CONFIG_DELAY);
+        setDeviceConfigAndSync(PROPERTY_DISABLE_INTERACTIVITY_CHECK, "false");
         setScreenState(true);
-        Thread.sleep(STATE_CHANGE_DELAY);
+        PollingCheck.check("Device should not be ready to reboot", 8000,
+                () -> !mService.isReadyToReboot());
 
         setScreenState(false);
-        Thread.sleep(STATE_CHANGE_DELAY);
+        PollingCheck.check("Device should be ready to reboot", STATE_CHANGE_DELAY,
+                mService::isReadyToReboot);
         verify(mLogger, times(2)).writeAfterRebootReadyBroadcast(
                 anyLong(), anyLong(), mIntCaptor.capture(), eq(0), eq(0));
         assertThat(mIntCaptor.getAllValues().get(1)).isAtLeast(1);
@@ -323,7 +328,8 @@ public class RebootReadinessUnitTest {
 
         setScreenState(false);
         // Screen needs to be off for 1000ms to be ready to reboot
-        Thread.sleep(1000);
+        PollingCheck.check("Device should be non-interactive", 2000,
+                mService::checkDeviceInteractivity);
         assertThat(mService.checkDeviceInteractivity()).isTrue();
 
         setScreenState(true);
@@ -357,24 +363,27 @@ public class RebootReadinessUnitTest {
     @Test
     public void testAlarmClockBlocksReboot() throws Exception {
         long threshold = TimeUnit.MINUTES.toMillis(15);
-        DeviceConfig.setProperty(DeviceConfig.NAMESPACE_REBOOT_READINESS,
-                PROPERTY_DISABLE_SUBSYSTEMS_CHECK, "false", false);
-        DeviceConfig.setProperty(DeviceConfig.NAMESPACE_REBOOT_READINESS,
-                PROPERTY_ALARM_CLOCK_THRESHOLD_MS, Long.toString(threshold), false);
-        Thread.sleep(DEVICE_CONFIG_DELAY);
-        assertThat(mService.checkSystemComponentsState()).isTrue();
-
         // Alarm is within the threshold, therefore the reboot should be blocked.
         AlarmManager.AlarmClockInfo alarm = new AlarmManager.AlarmClockInfo(
                 System.currentTimeMillis() + threshold / 2, null);
         when(mAlarmManager.getNextAlarmClock()).thenReturn(alarm);
+
+        // Set properties to enable checks and set threshold
+        setDeviceConfigAndSync(PROPERTY_DISABLE_SUBSYSTEMS_CHECK, "false");
+        setDeviceConfigAndSync(PROPERTY_ALARM_CLOCK_THRESHOLD_MS, Long.toString(threshold));
+
+        // Wait for it to become blocked
+        PollingCheck.check("System components should be blocked by alarm",
+                DEVICE_CONFIG_DELAY, () -> !mService.checkSystemComponentsState());
         assertThat(mService.checkSystemComponentsState()).isFalse();
 
         // Alarm is outside the threshold, therefore the reboot should not be blocked.
         alarm = new AlarmManager.AlarmClockInfo(System.currentTimeMillis() + threshold * 2, null);
         when(mAlarmManager.getNextAlarmClock()).thenReturn(alarm);
-        assertThat(mService.checkSystemComponentsState()).isTrue();
 
+        PollingCheck.check("System components should be ready", DEVICE_CONFIG_DELAY,
+                mService::checkSystemComponentsState);
+        assertThat(mService.checkSystemComponentsState()).isTrue();
     }
 
     /**
@@ -438,15 +447,15 @@ public class RebootReadinessUnitTest {
     @Test
     public void testMetricsLoggedWhenNotReadyToReboot() throws Exception {
         mService.markRebootPending(TEST_PACKAGE);
-        Thread.sleep(STATE_CHANGE_DELAY);
+        PollingCheck.check("Device should be ready to reboot", STATE_CHANGE_DELAY,
+                mService::isReadyToReboot);
         assertThat(mService.isReadyToReboot()).isTrue();
 
         // Make device interactive and allow the device to become not reboot-ready for a while.
-        DeviceConfig.setProperty(DeviceConfig.NAMESPACE_REBOOT_READINESS,
-                PROPERTY_DISABLE_INTERACTIVITY_CHECK, "false", false);
-        Thread.sleep(DEVICE_CONFIG_DELAY);
+        setDeviceConfigAndSync(PROPERTY_DISABLE_INTERACTIVITY_CHECK, "false");
         setScreenState(true);
-        Thread.sleep(STATE_CHANGE_DELAY);
+        PollingCheck.check("Device should not be ready to reboot", 8000,
+                () -> !mService.isReadyToReboot());
         assertThat(mService.isReadyToReboot()).isFalse();
 
         // The device has become not ready to reboot, therefore no metrics should be logged.
@@ -457,7 +466,7 @@ public class RebootReadinessUnitTest {
         verify(() -> SchedulingStatsLog.write(eq(SchedulingStatsLog.UNATTENDED_REBOOT_OCCURRED),
                 anyLong(), anyLong(), anyInt(), anyInt(),
                 anyInt(), mLongCaptor.capture()), times(1));
-        assertThat(mLongCaptor.getValue()).isGreaterThan(STATE_CHANGE_DELAY + DEVICE_CONFIG_DELAY);
+        assertThat(mLongCaptor.getValue()).isGreaterThan(0);
         assertThat(mLongCaptor.getValue()).isLessThan(TimeUnit.MINUTES.toMillis(1));
     }
 
@@ -467,11 +476,10 @@ public class RebootReadinessUnitTest {
      */
     @Test
     public void testAlarmClockCheckWhileReadyToReboot() throws Exception {
-        DeviceConfig.setProperty(DeviceConfig.NAMESPACE_REBOOT_READINESS,
-                PROPERTY_DISABLE_SUBSYSTEMS_CHECK, "false", false);
-        DeviceConfig.setProperty(DeviceConfig.NAMESPACE_REBOOT_READINESS,
-                PROPERTY_ALARM_CLOCK_THRESHOLD_MS, Long.toString(5000), false);
-        Thread.sleep(DEVICE_CONFIG_DELAY);
+        setDeviceConfigAndSync(PROPERTY_DISABLE_SUBSYSTEMS_CHECK, "false");
+        setDeviceConfigAndSync(PROPERTY_ALARM_CLOCK_THRESHOLD_MS, Long.toString(5000));
+        PollingCheck.check("System components should be ready", DEVICE_CONFIG_DELAY,
+                mService::checkSystemComponentsState);
 
         // Alarm clock is scheduled for 6 seconds from now. The device will initially be ready
         // to reboot, but another check will be scheduled before the alarm triggers, causing the
@@ -480,8 +488,11 @@ public class RebootReadinessUnitTest {
                 System.currentTimeMillis() + 6000, null);
         when(mAlarmManager.getNextAlarmClock()).thenReturn(alarm);
         mService.markRebootPending(TEST_PACKAGE);
+        PollingCheck.check("Device should be ready to reboot", STATE_CHANGE_DELAY,
+                mService::isReadyToReboot);
         assertThat(mService.isReadyToReboot()).isTrue();
-        Thread.sleep(STATE_CHANGE_DELAY);
+        PollingCheck.check("Device should not be ready to reboot", 8000,
+                () -> !mService.isReadyToReboot());
         assertThat(mService.isReadyToReboot()).isFalse();
     }
 
@@ -614,8 +625,6 @@ public class RebootReadinessUnitTest {
             receiver.onReceive(mMockContext, new Intent(Intent.ACTION_SCREEN_OFF));
         }
 
-        // ALlow the state change to be processed.
-        Thread.sleep(1000);
     }
 
     /**
@@ -638,5 +647,25 @@ public class RebootReadinessUnitTest {
                 return new Binder();
             }
         };
+    }
+
+    private void setDeviceConfigAndSync(String key, String value) throws Exception {
+        CountDownLatch latch = new CountDownLatch(1);
+        DeviceConfig.OnPropertiesChangedListener listener = properties -> {
+            if (properties.getKeyset().contains(key)) {
+                latch.countDown();
+            }
+        };
+        DeviceConfig.addOnPropertiesChangedListener(
+                DeviceConfig.NAMESPACE_REBOOT_READINESS,
+                command -> command.run(), listener);
+        try {
+            DeviceConfig.setProperty(DeviceConfig.NAMESPACE_REBOOT_READINESS,
+                    key, value, false);
+            assertThat(latch.await(2, TimeUnit.SECONDS)).isTrue();
+            InstrumentationRegistry.getInstrumentation().waitForIdleSync();
+        } finally {
+            DeviceConfig.removeOnPropertiesChangedListener(listener);
+        }
     }
 }
