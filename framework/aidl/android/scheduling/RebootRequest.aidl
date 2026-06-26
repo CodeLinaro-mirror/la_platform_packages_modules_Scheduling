@@ -19,6 +19,7 @@ import android.scheduling.RebootClientId;
 import android.scheduling.RebootRequestConditions;
 import android.scheduling.RebootRequestMode;
 import android.scheduling.RebootRequestMechanism;
+import android.scheduling.RebootRequestUrgency;
 
 /**
  * A request to schedule a reboot.
@@ -67,4 +68,9 @@ parcelable RebootRequest {
      * The conditions that need to be met to reboot.
      */
     RebootRequestConditions conditions;
+
+    /**
+     * The urgency level of the reboot request.
+     */
+    RebootRequestUrgency urgency;
 }
