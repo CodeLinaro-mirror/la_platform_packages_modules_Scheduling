@@ -30,6 +30,7 @@ import android.content.Context;
 import android.scheduling.RebootClientId;
 import android.scheduling.RebootRequest;
 import android.scheduling.RebootRequestConditions;
+import android.scheduling.RebootRequestUrgency;
 import android.content.Intent;
 import android.os.BatteryManager;
 import android.app.AlarmManager;
@@ -599,5 +600,75 @@ public class EngineTest {
             assertTrue("REGULAR_REBOOT request should ignore network condition",
                     engine.isRequestSatisfied(request));
         }
+    }
+
+    @Test
+    public void testIsRequestSatisfied_criticalUrgency_bypassesAlarmsAndIdle() {
+        RebootRequest request = new RebootRequest();
+        request.mechanism = android.scheduling.RebootRequestMechanism.REGULAR_REBOOT;
+        request.urgency = RebootRequestUrgency.CRITICAL;
+
+        // Set up alarm and non-idle state
+        AlarmManager.AlarmClockInfo mockAlarm = mock(AlarmManager.AlarmClockInfo.class);
+        // 1 min away
+        when(mockAlarm.getTriggerTime()).thenReturn(System.currentTimeMillis() + 60000L);
+        when(mAlarmManager.getNextAlarmClock()).thenReturn(mockAlarm);
+        when(mPowerManager.isInteractive()).thenReturn(true);
+        Engine engine = new Engine(mContext, requests -> {});
+
+        synchronized (engine.mLock) {
+            assertTrue("CRITICAL request should be satisfied even when not idle and alarm is soon",
+                    engine.isRequestSatisfied(request));
+        }
+    }
+
+    @Test
+    public void testIsRequestSatisfied_securitySensitiveUrgency_bypassesIdleButChecksAlarms() {
+        RebootRequest request = new RebootRequest();
+        request.mechanism = android.scheduling.RebootRequestMechanism.REGULAR_REBOOT;
+        request.urgency = RebootRequestUrgency.SECURITY_SENSITIVE;
+
+        when(mPowerManager.isInteractive()).thenReturn(true); // not idle
+        when(mAlarmManager.getNextAlarmClock()).thenReturn(null); // no alarm
+        Engine engine = new Engine(mContext, requests -> {});
+
+        synchronized (engine.mLock) {
+            assertTrue("SECURITY_SENSITIVE request should bypass idle",
+                    engine.isRequestSatisfied(request));
+        }
+
+        // Now add an alarm that is soon
+        AlarmManager.AlarmClockInfo mockAlarm = mock(AlarmManager.AlarmClockInfo.class);
+        when(mockAlarm.getTriggerTime()).thenReturn(System.currentTimeMillis() + 60000L);
+        when(mAlarmManager.getNextAlarmClock()).thenReturn(mockAlarm);
+        Intent intent = new Intent(AlarmManager.ACTION_NEXT_ALARM_CLOCK_CHANGED);
+        engine.mConditionReceiver.onReceive(mContext, intent);
+
+        synchronized (engine.mLock) {
+            assertFalse("SECURITY_SENSITIVE request should fail when an alarm is soon",
+                    engine.isRequestSatisfied(request));
+        }
+    }
+
+    @Test
+    public void testFilterEligibleRequests_mostAggressiveWinningUrgencyWins() {
+        RebootRequest criticalReq = new RebootRequest();
+        criticalReq.clientId = new RebootClientId();
+        criticalReq.clientId.packageName = "com.critical";
+        criticalReq.urgency = RebootRequestUrgency.CRITICAL;
+
+        RebootRequest normalReq = new RebootRequest();
+        normalReq.clientId = new RebootClientId();
+        normalReq.clientId.packageName = "com.normal";
+        normalReq.urgency = RebootRequestUrgency.NORMAL;
+
+        // Make device NOT idle so NORMAL request fails on its own
+        when(mPowerManager.isInteractive()).thenReturn(true);
+        Engine engine = new Engine(mContext, requests -> {});
+
+        Set<RebootRequest> eligible = engine.filterEligibleRequests(List.of(normalReq, criticalReq));
+
+        assertTrue(eligible.contains(criticalReq));
+        assertFalse(eligible.contains(normalReq));
     }
 }

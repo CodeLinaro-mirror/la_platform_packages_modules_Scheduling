@@ -23,6 +23,7 @@ import android.content.IntentFilter;
 import android.scheduling.RebootRequest;
 import android.scheduling.RebootRequestMode;
 import android.scheduling.RebootRequestMechanism;
+import android.scheduling.RebootRequestUrgency;
 
 import android.util.ArrayMap;
 import android.util.ArraySet;
@@ -35,6 +36,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeSet;
 
 /**
  * Engine class used by the RebootScheduler to evaluate reboot conditions and monitor requests.
@@ -61,7 +63,7 @@ public class Engine {
      */
     @VisibleForTesting
     @GuardedBy("mLock")
-    final Set<RebootRequest> mMonitoredRequests = new ArraySet<>();
+    final Set<RebootRequest> mMonitoredRequests = new TreeSet<>(Engine::compareRequests);
 
     /**
      * Set of conditions that must be met for a reboot to occur, regardless of the request options.
@@ -136,14 +138,23 @@ public class Engine {
         Condition networkAvailability = NetworkAvailabilityCondition.create(context);
         mConfigurableConditions.put(networkAvailability.getId(), networkAvailability);
 
-        mMandatoryConditions.add(
-                NoAlarmInTenMinutesCondition.create(context));
+        // NoAlarmInTenMinutesCondition and DeviceIdleCondition were originally
+        // mandatory conditions. With the introduction of RebootRequestUrgency,
+        // they are no longer universally mandatory (CRITICAL bypasses both;
+        // SECURITY_SENSITIVE bypasses idleness). We register them as distinct
+        // instances in mConfigurableConditions so their broadcast intent filters
+        // remain active and updated by OS intents, allowing selective evaluation
+        // based on request urgency.
+        Condition noAlarm = NoAlarmInTenMinutesCondition.create(context);
+        mConfigurableConditions.put(noAlarm.getId(), noAlarm);
+
+        Condition deviceIdle = DeviceIdleCondition.create(context);
+        mConfigurableConditions.put(deviceIdle.getId(), deviceIdle);
+
         mMandatoryConditions.add(
                 DeviceNotInSosModeCondition.create(context));
         mMandatoryConditions.add(
                 DeviceNotInCallCondition.create(context));
-        mMandatoryConditions.add(
-                DeviceIdleCondition.create(context));
 
         IntentFilter filter = new IntentFilter();
         filter.addAction(MinimumBatteryLevelMonitor.BATTERY_CHANGED_ACTION);
@@ -171,23 +182,14 @@ public class Engine {
      * @return A set of reboot requests that satisfy all conditions.
      */
     public Set<RebootRequest> filterEligibleRequests(List<RebootRequest> requests) {
+        if (requests == null) {
+            return new ArraySet<>();
+        }
         synchronized (mLock) {
-            for (Condition condition : mMandatoryConditions) {
-                if (!condition.isMet()) {
-                    return new ArraySet<>();
-                }
-            }
+            List<RebootRequest> sortedRequests = new ArrayList<>(requests);
+            sortedRequests.sort(Engine::compareRequests);
+            return getEligibleRequestsLocked(sortedRequests);
         }
-
-        Set<RebootRequest> eligibleRequests = new ArraySet<>();
-        for (RebootRequest request : requests) {
-            synchronized (mLock) {
-                if (isRequestSatisfied(request)) {
-                    eligibleRequests.add(request);
-                }
-            }
-        }
-        return eligibleRequests;
     }
 
     /**
@@ -197,6 +199,9 @@ public class Engine {
      * @param request The reboot request to monitor.
      */
     public void startRequestMonitoring(RebootRequest request) {
+        if (request == null) {
+            return;
+        }
         synchronized (mLock) {
             mMonitoredRequests.add(request);
             evaluateRebootRequests();
@@ -223,23 +228,53 @@ public class Engine {
      */
     @GuardedBy("mLock")
     private void evaluateRebootRequests() {
-        List<RebootRequest> requestsToNotify = null;
+        Set<RebootRequest> eligibleRequests = getEligibleRequestsLocked(mMonitoredRequests);
+        if (!eligibleRequests.isEmpty()) {
+            mCallback.onRebootReady(new ArrayList<>(eligibleRequests));
+        }
+    }
+
+    @GuardedBy("mLock")
+    private Set<RebootRequest> getEligibleRequestsLocked(Iterable<RebootRequest> sortedRequests) {
         for (Condition condition : mMandatoryConditions) {
             if (!condition.isMet()) {
-                return;
+                return new ArraySet<>();
             }
         }
-        for (RebootRequest request : mMonitoredRequests) {
-            if (isRequestSatisfied(request)) {
-                if (requestsToNotify == null) {
-                    requestsToNotify = new ArrayList<>();
+
+        Set<RebootRequest> eligibleRequests = new ArraySet<>();
+        for (RebootRequest request : sortedRequests) {
+            if (request != null && isRequestSatisfiedLocked(request)) {
+                if (eligibleRequests.isEmpty()
+                        || request.urgency == eligibleRequests.iterator().next().urgency) {
+                    eligibleRequests.add(request);
+                } else {
+                    break;
                 }
-                requestsToNotify.add(request);
             }
         }
-        if (requestsToNotify != null) {
-            mCallback.onRebootReady(requestsToNotify);
+        return eligibleRequests;
+    }
+
+    private static int compareRequests(RebootRequest r1, RebootRequest r2) {
+        if (r1 == r2) {
+            return 0;
         }
+        if (r1.urgency != r2.urgency) {
+            return Integer.compare(r2.urgency, r1.urgency);
+        }
+        if (r1.timestampSeconds != r2.timestampSeconds) {
+            return Long.compare(r1.timestampSeconds, r2.timestampSeconds);
+        }
+        if (r1.clientId.equals(r2.clientId)) {
+            return 0;
+        }
+        int pkgCompare = String.valueOf(r1.clientId.packageName)
+                .compareTo(String.valueOf(r2.clientId.packageName));
+        if (pkgCompare != 0) {
+            return pkgCompare;
+        }
+        return Integer.compare(r1.clientId.uid, r2.clientId.uid);
     }
 
     @VisibleForTesting
@@ -248,7 +283,16 @@ public class Engine {
         if (request == null) {
             return false;
         }
+        for (Condition condition : mMandatoryConditions) {
+            if (!condition.isMet()) {
+                return false;
+            }
+        }
+        return isRequestSatisfiedLocked(request);
+    }
 
+    @GuardedBy("mLock")
+    private boolean isRequestSatisfiedLocked(RebootRequest request) {
         if (request.mechanism == RebootRequestMechanism.RESUME_ON_REBOOT) {
             Condition condition = mConfigurableConditions.
                 get(ConditionIdentifier.NETWORK_AVAILABILITY);
@@ -257,30 +301,47 @@ public class Engine {
             }
         }
 
-        if (request.conditions == null) {
+        if (request.conditions != null) {
+            if (request.conditions.isChargingRequired) {
+                Condition condition = mConfigurableConditions.
+                    get(ConditionIdentifier.CHARGING_REQUIRED);
+                if (condition == null || !condition.isMet()) {
+                    return false;
+                }
+            }
+
+            if (request.conditions.minimumBatteryPercentage > 0) {
+                if (!mMinimumBatteryLevelMonitor.isMinimumBatteryMet(
+                        request.conditions.minimumBatteryPercentage)) {
+                    return false;
+                }
+            }
+
+            if (request.conditions.minimumSpaceBytes > 0) {
+                if (!mMinimumStorageSpaceMonitor.isMinimumSpaceMet(
+                        request.conditions.minimumSpaceBytes)) {
+                    return false;
+                }
+            }
+        }
+
+        if (request.urgency == RebootRequestUrgency.CRITICAL) {
             return true;
         }
 
-        if (request.conditions.isChargingRequired) {
-            Condition condition = mConfigurableConditions.
-                get(ConditionIdentifier.CHARGING_REQUIRED);
-            if (condition == null || !condition.isMet()) {
-                return false;
-            }
+        Condition noAlarm = mConfigurableConditions.get(
+                ConditionIdentifier.NO_ALARM_IN_TEN_MINUTES);
+        if (noAlarm == null || !noAlarm.isMet()) {
+            return false;
         }
 
-        if (request.conditions.minimumBatteryPercentage > 0) {
-            if (!mMinimumBatteryLevelMonitor.isMinimumBatteryMet(
-                    request.conditions.minimumBatteryPercentage)) {
-                return false;
-            }
+        if (request.urgency == RebootRequestUrgency.SECURITY_SENSITIVE) {
+            return true;
         }
 
-        if (request.conditions.minimumSpaceBytes > 0) {
-            if (!mMinimumStorageSpaceMonitor.isMinimumSpaceMet(
-                    request.conditions.minimumSpaceBytes)) {
-                return false;
-            }
+        Condition idle = mConfigurableConditions.get(ConditionIdentifier.DEVICE_IDLE);
+        if (idle == null || !idle.isMet()) {
+            return false;
         }
 
         return true;
