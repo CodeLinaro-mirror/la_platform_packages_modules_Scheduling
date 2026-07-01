@@ -21,6 +21,7 @@ import android.scheduling.RebootRequest;
 import android.scheduling.RebootRequestConditions;
 import android.scheduling.RebootRequestMechanism;
 import android.scheduling.RebootRequestMode;
+import android.scheduling.RebootRequestUrgency;
 
 import com.android.modules.utils.BasicShellCommandHandler;
 import com.android.scheduling.flags.Flags;
@@ -73,6 +74,7 @@ public final class RebootSchedulerShellCommands {
         request.requiresPreRebootNotification = false;
         request.mechanism = RebootRequestMechanism.RESUME_ON_REBOOT;
         request.mode = RebootRequestMode.WITHIN_WINDOW;
+        request.urgency = RebootRequestUrgency.NORMAL;
         request.conditions.isChargingRequired = false;
         request.conditions.minimumSpaceBytes = 0L;
         request.conditions.minimumBatteryPercentage = 20;
@@ -124,6 +126,23 @@ public final class RebootSchedulerShellCommands {
                             }
                         }
                     }
+                    case "--urgency" -> {
+                        String urgencyArg = getNextArgRequired();
+                        switch (urgencyArg) {
+                            case "normal" -> {
+                                request.urgency = RebootRequestUrgency.NORMAL;
+                            }
+                            case "sensitive" -> {
+                                request.urgency = RebootRequestUrgency.SECURITY_SENSITIVE;
+                            }
+                            case "critical" -> {
+                                request.urgency = RebootRequestUrgency.CRITICAL;
+                            }
+                            default -> {
+                                throw new Exception("Unknown urgency: " + urgencyArg);
+                            }
+                        }
+                    }
                     case "--is-charging-required" -> {
                         request.conditions.isChargingRequired = true;
                     }
@@ -168,6 +187,13 @@ public final class RebootSchedulerShellCommands {
                             + (request.mode == RebootRequestMode.IMMEDIATE_WHEN_READY
                                     ? "immediate"
                                     : "window"));
+            out.println(
+                    "  Urgency: "
+                            + (request.urgency == RebootRequestUrgency.CRITICAL
+                                    ? "critical"
+                                    : request.urgency == RebootRequestUrgency.SECURITY_SENSITIVE
+                                            ? "sensitive"
+                                            : "normal"));
             out.println("  Is Charging Required: " + request.conditions.isChargingRequired);
             out.println("  Minimum Space Bytes: " + request.conditions.minimumSpaceBytes);
             out.println(
@@ -235,7 +261,9 @@ public final class RebootSchedulerShellCommands {
         pw.println(indent + "    Schedules a system reboot. Available options:");
         pw.println(indent + "    [--client-tag <TAG>] [--delay-seconds <SECONDS>]");
         pw.println(indent + "    [--requires-pre-reboot-notification] [--mechanism <regular|ror>]");
-        pw.println(indent + "    [--mode <immediate|window>] [--is-charging-required]");
+        pw.println(indent + "    [--mode <immediate|window>] "
+                + "[--urgency <normal|sensitive|critical>]");
+        pw.println(indent + "    [--is-charging-required]");
         pw.println(
                 indent
                         + "    [--minimum-space-bytes <BYTES>] [--minimum-battery-percentage"
