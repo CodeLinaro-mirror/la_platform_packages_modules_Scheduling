@@ -17,8 +17,9 @@ package {
 
 android_test {
     name: "RebootReadinessUnitTests",
+    test_config: "RebootReadinessUnitTests.xml",
     srcs: [
-        "src/**/*.java",
+        "src/com/android/server/scheduling/RebootReadinessUnitTest.java",
         ":framework-scheduling-sources",
     ],
     static_libs: [
@@ -46,4 +47,33 @@ android_test {
         "general-tests",
         "mts-scheduling",
     ],
+}
+
+android_test {
+    name: "RebootSchedulerUnitTests",
+    test_config: "RebootSchedulerUnitTests.xml",
+    srcs: [
+        "src/com/android/server/scheduling/rebootscheduler/**/*.java",
+        ":framework-scheduling-sources",
+    ],
+    static_libs: [
+        "service-scheduling",
+        "scheduling-exported-aconfig-flags-lib",
+        "androidx.test.runner",
+        "mockito-target-extended-minus-junit4",
+        "truth",
+    ],
+    libs: [
+        "android.test.mock.stubs.system",
+        "android.test.base.stubs.system",
+        "android.test.runner.stubs.system",
+    ],
+    jni_libs: [
+        // Required for ExtendedMockito
+        "libdexmakerjvmtiagent",
+        "libstaticjvmtiagent",
+    ],
+    compile_multilib: "both",
+    target_sdk_version: "31",
+    min_sdk_version: "31",
 }
