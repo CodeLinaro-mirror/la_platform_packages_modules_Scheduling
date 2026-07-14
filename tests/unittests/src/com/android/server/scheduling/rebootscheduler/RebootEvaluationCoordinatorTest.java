@@ -59,6 +59,7 @@ import java.util.Queue;
 public class RebootEvaluationCoordinatorTest {
 
     private RebootEvaluationCoordinator.Injector mMockInjector;
+    private LskfPreparationMonitor mMockLskfPreparationMonitor;
     private RebootEvaluationCoordinator.Callback mMockCallback;
 
     private RebootEvaluationCoordinator mCoordinator;
@@ -78,9 +79,14 @@ public class RebootEvaluationCoordinatorTest {
         mMockInjector = mock(RebootEvaluationCoordinator.Injector.class);
         mMockCallback = mock(RebootEvaluationCoordinator.Callback.class);
 
+        mMockLskfPreparationMonitor = mock(LskfPreparationMonitor.class);
+        when(mMockLskfPreparationMonitor.isResumeOnRebootNecessary()).thenReturn(true);
+        when(mMockLskfPreparationMonitor.isLsfkPrepared()).thenReturn(true);
+
         mMockWakeLock = mock(PowerManager.WakeLock.class);
         when(mMockInjector.createWakeLock()).thenReturn(mMockWakeLock);
         when(mMockInjector.getWakeLockTimeoutMillis()).thenReturn(WAKE_LOCK_TIMEOUT);
+        when(mMockInjector.getLsfkMonitor()).thenReturn(mMockLskfPreparationMonitor);
 
         mMockHandler = mock(Handler.class);
         doAnswer(
@@ -252,7 +258,7 @@ public class RebootEvaluationCoordinatorTest {
         PowerManager powerManager = mock(PowerManager.class);
         when(context.getSystemService(PowerManager.class)).thenReturn(powerManager);
         RebootEvaluationCoordinator.Injector injector =
-                new RebootEvaluationCoordinator.Injector(context);
+                new RebootEvaluationCoordinator.Injector(context, mMockLskfPreparationMonitor);
 
         injector.performRegularReboot();
 
@@ -268,7 +274,7 @@ public class RebootEvaluationCoordinatorTest {
         ExtendedMockito.doThrow(new IOException())
                 .when(() -> RecoverySystem.clearPrepareForUnattendedUpdate(context));
         RebootEvaluationCoordinator.Injector injector =
-                new RebootEvaluationCoordinator.Injector(context);
+                new RebootEvaluationCoordinator.Injector(context, mMockLskfPreparationMonitor);
 
         injector.performRegularReboot();
 
@@ -283,7 +289,7 @@ public class RebootEvaluationCoordinatorTest {
         when(context.getSystemService(PowerManager.class)).thenReturn(powerManager);
         doThrow(new UnsupportedOperationException()).when(powerManager).reboot(any());
         RebootEvaluationCoordinator.Injector injector =
-                new RebootEvaluationCoordinator.Injector(context);
+                new RebootEvaluationCoordinator.Injector(context, mMockLskfPreparationMonitor);
 
         injector.performRegularReboot();
 
@@ -302,7 +308,7 @@ public class RebootEvaluationCoordinatorTest {
                                 RecoverySystem.rebootAndApply(
                                         context, "Reboot performed by RebootScheduler", false));
         RebootEvaluationCoordinator.Injector injector =
-                new RebootEvaluationCoordinator.Injector(context);
+                new RebootEvaluationCoordinator.Injector(context, mMockLskfPreparationMonitor);
 
         int result = injector.performResumeOnReboot();
 
@@ -324,7 +330,7 @@ public class RebootEvaluationCoordinatorTest {
                                 RecoverySystem.rebootAndApply(
                                         context, "Reboot performed by RebootScheduler", false));
         RebootEvaluationCoordinator.Injector injector =
-                new RebootEvaluationCoordinator.Injector(context);
+                new RebootEvaluationCoordinator.Injector(context, mMockLskfPreparationMonitor);
 
         int result = injector.performResumeOnReboot();
 
@@ -344,7 +350,7 @@ public class RebootEvaluationCoordinatorTest {
         when(powerManager.newWakeLock(eq(PowerManager.PARTIAL_WAKE_LOCK), anyString()))
                 .thenReturn(mockWakeLock);
         RebootEvaluationCoordinator.Injector injector =
-                new RebootEvaluationCoordinator.Injector(context);
+                new RebootEvaluationCoordinator.Injector(context, mMockLskfPreparationMonitor);
 
         PowerManager.WakeLock wakeLock = injector.createWakeLock();
 

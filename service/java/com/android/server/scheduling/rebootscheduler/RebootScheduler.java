@@ -27,17 +27,15 @@ import android.content.pm.PackageManager;
 import android.os.Binder;
 import android.os.Handler;
 import android.os.Looper;
-import android.os.RecoverySystem;
 import android.scheduling.RebootClientId;
 import android.scheduling.RebootRequest;
-import android.util.Log;
 import android.scheduling.RebootWindow;
+import android.util.Log;
 
 import com.android.internal.annotations.GuardedBy;
 import com.android.internal.annotations.VisibleForTesting;
 import com.android.scheduling.flags.Flags;
 
-import java.io.IOException;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalTime;
@@ -77,6 +75,7 @@ public class RebootScheduler implements RebootEvaluationCoordinator.Callback {
     private @Nullable RebootWindowGroup mCurrentRebootGroup = null;
 
     private final RebootEvaluationCoordinator mRebootCoordinator;
+    private final LskfPreparationMonitor mLskfPreparationMonitor;
     private final RebootWindow mRebootWindow;
 
     private final Object mRebootEvaluationSchedulingLock = new Object();
@@ -88,6 +87,7 @@ public class RebootScheduler implements RebootEvaluationCoordinator.Callback {
                         LocalTime.of(DEFAULT_REBOOT_WINDOW_START_HOUR, 0),
                         LocalTime.of(DEFAULT_REBOOT_WINDOW_END_HOUR, 0)),
                 new RebootRequestTracker(),
+                new LskfPreparationMonitor(context),
                 null);
     }
 
@@ -97,17 +97,23 @@ public class RebootScheduler implements RebootEvaluationCoordinator.Callback {
             RebootWindow defaultRebootWindow,
             RebootRequestTracker requestsTracker,
             // TODO: Add an Injector class to avoid fixes like this for circular dependencies
+            LskfPreparationMonitor lskfPreparationMonitor,
             @Nullable RebootEvaluationCoordinator rebootCoordinator) {
 
         mContext = context;
         mPackageManager = context.getPackageManager();
         mAlarmManager = context.getSystemService(AlarmManager.class);
         mRebootWindow = defaultRebootWindow;
-        mRebootCoordinator =
-                rebootCoordinator == null
-                        ? new RebootEvaluationCoordinator(context, mMainThreadHandler, this)
-                        : rebootCoordinator;
+        if (rebootCoordinator == null) {
+            var injector =
+                    new RebootEvaluationCoordinator.Injector(context, lskfPreparationMonitor);
+            mRebootCoordinator =
+                    new RebootEvaluationCoordinator(injector, mMainThreadHandler, this);
+        } else {
+            mRebootCoordinator = rebootCoordinator;
+        }
         mRequestTracker = requestsTracker;
+        mLskfPreparationMonitor = lskfPreparationMonitor;
 
         registerRebootEvaluationReceiver();
     }
@@ -193,14 +199,7 @@ public class RebootScheduler implements RebootEvaluationCoordinator.Callback {
             return;
         }
 
-        try {
-            RecoverySystem.prepareForUnattendedUpdate(mContext, "", null);
-        } catch (IOException exception) {
-            // TODO(b/509477647): Refine error handling for unattended reboot capturing
-            Log.e(TAG, "Failed to prepare for unattended reboot", exception);
-            return;
-        }
-
+        mLskfPreparationMonitor.launchPreparationIfNeeded();
         mCurrentRebootGroup = rebootGroup;
         // TODO(b/509476399): Add fuzzing for reboot time
         long evaluationTimeMillis = rebootGroup.getTimeInterval().getStartTime().toEpochMilli();

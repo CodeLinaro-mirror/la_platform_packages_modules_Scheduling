@@ -53,8 +53,6 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.InOrder;
 import org.mockito.quality.Strictness;
 
-import java.io.IOException;
-
 public class RebootSchedulerTest {
 
     private Context mContext;
@@ -66,6 +64,7 @@ public class RebootSchedulerTest {
     private RebootScheduler mRebootScheduler;
     private RebootRequestTracker mRequestTracker;
     private RebootEvaluationCoordinator mRebootCoordinator;
+    private LskfPreparationMonitor mMockLskfMonitor;
 
     @Before
     public void setUp() throws Exception {
@@ -86,12 +85,14 @@ public class RebootSchedulerTest {
         ExtendedMockito.doReturn(android.content.pm.PackageManager.PERMISSION_GRANTED)
                 .when(mContext)
                 .checkCallingOrSelfPermission(android.Manifest.permission.REBOOT);
+        mMockLskfMonitor = ExtendedMockito.mock(LskfPreparationMonitor.class);
         mRebootScheduler =
                 new RebootScheduler(
                         mContext,
                         new RebootWindow(
                                 java.time.LocalTime.of(2, 0), java.time.LocalTime.of(4, 0)),
                         mRequestTracker,
+                        mMockLskfMonitor,
                         mRebootCoordinator);
 
         ExtendedMockito.doNothing()
@@ -288,6 +289,7 @@ public class RebootSchedulerTest {
                         mContext,
                         new RebootWindow(java.time.LocalTime.MIN, java.time.LocalTime.MAX),
                         mRequestTracker,
+                        mMockLskfMonitor,
                         mRebootCoordinator);
         verify(mContext, atLeastOnce())
                 .registerReceiver(
@@ -305,20 +307,6 @@ public class RebootSchedulerTest {
         receiverCaptor.getValue().onReceive(mContext, new Intent());
 
         verify(mRebootCoordinator).launch(any());
-    }
-
-    @Test
-    public void scheduleReboot_preparationFails_doesNotScheduleAlarm() throws Exception {
-        RebootRequest request = createWindowRequest("com.pkg", 0);
-        mockCallerWithCurrentUid("com.pkg");
-        ExtendedMockito.doThrow(new IOException())
-                .when(() -> RecoverySystem.prepareForUnattendedUpdate(any(), any(), any()));
-
-        mRebootScheduler.scheduleReboot(request);
-
-        verify(mAlarmManager, never())
-                .setExactAndAllowWhileIdle(
-                        anyInt(), anyLong(), any(android.app.PendingIntent.class));
     }
 
     @Test
