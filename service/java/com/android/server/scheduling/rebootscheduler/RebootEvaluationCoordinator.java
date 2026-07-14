@@ -28,6 +28,7 @@ import android.os.RecoverySystem;
 import android.scheduling.IRebootSchedulerListener;
 import android.scheduling.RebootRequest;
 import android.scheduling.RebootRequestMechanism;
+import android.telephony.TelephonyManager;
 import android.util.Log;
 
 import com.android.internal.util.Preconditions;
@@ -75,6 +76,9 @@ final class RebootEvaluationCoordinator {
     /** Failure to properly notify clients about the upcoming reboot. */
     static final int FAILURE_REASON_CLIENT_NOTIFICATION_FAILED = 5;
 
+    /** Failure dure to SIM-Pin replay error. */
+    static final int FAILURE_REASON_SIM_PIN_REPLAY_FAILED = 6;
+
     /** Denotes the reason for a reboot failure. */
     @Retention(SOURCE)
     @IntDef({
@@ -84,6 +88,7 @@ final class RebootEvaluationCoordinator {
         FAILURE_REASON_RESUME_ON_REBOOT_FAILED,
         FAILURE_REASON_REGULAR_REBOOT_FAILED,
         FAILURE_REASON_CLIENT_NOTIFICATION_FAILED,
+        FAILURE_REASON_SIM_PIN_REPLAY_FAILED,
     })
     @interface FailureReason {}
 
@@ -142,11 +147,13 @@ final class RebootEvaluationCoordinator {
         private final Context mContext;
         private final LskfPreparationMonitor mLskfMonitor;
         private final PowerManager mPowerManager;
+        private final TelephonyManager mTelephonyManager;
 
         Injector(Context context, LskfPreparationMonitor lskfMonitor) {
             mContext = context;
             mLskfMonitor = lskfMonitor;
             mPowerManager = context.getSystemService(PowerManager.class);
+            mTelephonyManager = context.getSystemService(TelephonyManager.class);
         }
 
         /** Returns the context associated with this injector. */
@@ -166,6 +173,10 @@ final class RebootEvaluationCoordinator {
 
         LskfPreparationMonitor getLsfkMonitor() {
             return mLskfMonitor;
+        }
+
+        TelephonyManager getTelephonyManager() {
+            return mTelephonyManager;
         }
 
         /**
@@ -366,6 +377,11 @@ final class RebootEvaluationCoordinator {
     }
 
     private void handleReboot() {
+        if (!prepareSimPinReplayIfPossible()) {
+            transitionToComplete(FAILURE_REASON_SIM_PIN_REPLAY_FAILED);
+            return;
+        }
+
         @FailureReason
         int failureReason =
                 switch (mSelectedRebootMechanism) {
@@ -412,6 +428,17 @@ final class RebootEvaluationCoordinator {
                 yield FAILURE_REASON_RESUME_ON_REBOOT_FAILED;
             }
         };
+    }
+
+    private boolean prepareSimPinReplayIfPossible() {
+        Log.i(TAG, "Preparing sim-pin replay");
+        try {
+            int result = mInjector.getTelephonyManager().prepareForUnattendedReboot();
+            return result == TelephonyManager.PREPARE_UNATTENDED_REBOOT_SUCCESS;
+        } catch (UnsupportedOperationException exception) {
+            Log.d(TAG, "Sim-pin replay operation failed because it's not supported");
+            return true;
+        }
     }
 
     private PowerManager.WakeLock getWakeLock() {

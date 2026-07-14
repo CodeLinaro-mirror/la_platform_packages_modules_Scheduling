@@ -38,6 +38,7 @@ import android.scheduling.IRebootSchedulerListener;
 import android.scheduling.RebootClientId;
 import android.scheduling.RebootRequest;
 import android.scheduling.RebootRequestMechanism;
+import android.telephony.TelephonyManager;
 
 import com.android.dx.mockito.inline.extended.ExtendedMockito;
 import com.android.dx.mockito.inline.extended.StaticMockitoSession;
@@ -61,6 +62,7 @@ public class RebootEvaluationCoordinatorTest {
     private RebootEvaluationCoordinator.Injector mMockInjector;
     private LskfPreparationMonitor mMockLskfPreparationMonitor;
     private RebootEvaluationCoordinator.Callback mMockCallback;
+    private TelephonyManager mMockTelephonyManager;
 
     private RebootEvaluationCoordinator mCoordinator;
     private StaticMockitoSession mSession;
@@ -87,6 +89,11 @@ public class RebootEvaluationCoordinatorTest {
         when(mMockInjector.createWakeLock()).thenReturn(mMockWakeLock);
         when(mMockInjector.getWakeLockTimeoutMillis()).thenReturn(WAKE_LOCK_TIMEOUT);
         when(mMockInjector.getLsfkMonitor()).thenReturn(mMockLskfPreparationMonitor);
+
+        mMockTelephonyManager = mock(TelephonyManager.class);
+        when(mMockTelephonyManager.prepareForUnattendedReboot())
+                .thenReturn(TelephonyManager.PREPARE_UNATTENDED_REBOOT_SUCCESS);
+        when(mMockInjector.getTelephonyManager()).thenReturn(mMockTelephonyManager);
 
         mMockHandler = mock(Handler.class);
         doAnswer(
@@ -250,6 +257,35 @@ public class RebootEvaluationCoordinatorTest {
         verify(mMockCallback)
                 .onRebootFailed(
                         RebootEvaluationCoordinator.FAILURE_REASON_CLIENT_NOTIFICATION_FAILED);
+    }
+
+    @Test
+    public void launch_simPinReplay_unsupportedOperation_success() {
+        RebootRequest request = createRebootRequest(RebootRequestMechanism.REGULAR_REBOOT, false);
+        doThrow(new UnsupportedOperationException())
+                .when(mMockTelephonyManager)
+                .prepareForUnattendedReboot();
+
+        mCoordinator.launch(Collections.singletonList(request));
+
+        assertFalse(mCoordinator.isExecuting());
+        verify(mMockInjector).performRegularReboot();
+        verify(mMockCallback)
+                .onRebootFailed(RebootEvaluationCoordinator.FAILURE_REASON_REGULAR_REBOOT_FAILED);
+    }
+
+    @Test
+    public void launch_simPinReplay_fails() {
+        RebootRequest request = createRebootRequest(RebootRequestMechanism.REGULAR_REBOOT, false);
+        when(mMockTelephonyManager.prepareForUnattendedReboot())
+                .thenReturn(TelephonyManager.PREPARE_UNATTENDED_REBOOT_ERROR);
+
+        mCoordinator.launch(Collections.singletonList(request));
+
+        assertFalse(mCoordinator.isExecuting());
+        verify(mMockInjector, never()).performRegularReboot();
+        verify(mMockCallback)
+                .onRebootFailed(RebootEvaluationCoordinator.FAILURE_REASON_SIM_PIN_REPLAY_FAILED);
     }
 
     @Test
