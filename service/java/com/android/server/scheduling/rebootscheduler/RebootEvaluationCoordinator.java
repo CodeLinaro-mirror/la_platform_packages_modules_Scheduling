@@ -28,9 +28,9 @@ import android.os.RecoverySystem;
 import android.scheduling.IRebootSchedulerListener;
 import android.scheduling.RebootRequest;
 import android.scheduling.RebootRequestMechanism;
+import android.telephony.TelephonyManager;
 import android.util.Log;
 
-import com.android.internal.annotations.VisibleForTesting;
 import com.android.internal.util.Preconditions;
 import com.android.scheduling.flags.Flags;
 import com.android.server.scheduling.rebootscheduler.connection.OneShotServiceCall;
@@ -76,6 +76,9 @@ final class RebootEvaluationCoordinator {
     /** Failure to properly notify clients about the upcoming reboot. */
     static final int FAILURE_REASON_CLIENT_NOTIFICATION_FAILED = 5;
 
+    /** Failure dure to SIM-Pin replay error. */
+    static final int FAILURE_REASON_SIM_PIN_REPLAY_FAILED = 6;
+
     /** Denotes the reason for a reboot failure. */
     @Retention(SOURCE)
     @IntDef({
@@ -85,6 +88,7 @@ final class RebootEvaluationCoordinator {
         FAILURE_REASON_RESUME_ON_REBOOT_FAILED,
         FAILURE_REASON_REGULAR_REBOOT_FAILED,
         FAILURE_REASON_CLIENT_NOTIFICATION_FAILED,
+        FAILURE_REASON_SIM_PIN_REPLAY_FAILED,
     })
     @interface FailureReason {}
 
@@ -141,11 +145,15 @@ final class RebootEvaluationCoordinator {
         private static final long WAKE_LOCK_TIMEOUT_MILLIS = 120_000;
 
         private final Context mContext;
+        private final LskfPreparationMonitor mLskfMonitor;
         private final PowerManager mPowerManager;
+        private final TelephonyManager mTelephonyManager;
 
-        Injector(Context context) {
+        Injector(Context context, LskfPreparationMonitor lskfMonitor) {
             mContext = context;
+            mLskfMonitor = lskfMonitor;
             mPowerManager = context.getSystemService(PowerManager.class);
+            mTelephonyManager = context.getSystemService(TelephonyManager.class);
         }
 
         /** Returns the context associated with this injector. */
@@ -161,6 +169,14 @@ final class RebootEvaluationCoordinator {
         /** Returns the maximum duration, in milliseconds, that the wake lock should be held. */
         long getWakeLockTimeoutMillis() {
             return WAKE_LOCK_TIMEOUT_MILLIS;
+        }
+
+        LskfPreparationMonitor getLsfkMonitor() {
+            return mLskfMonitor;
+        }
+
+        TelephonyManager getTelephonyManager() {
+            return mTelephonyManager;
         }
 
         /**
@@ -210,11 +226,6 @@ final class RebootEvaluationCoordinator {
         }
     }
 
-    RebootEvaluationCoordinator(Context context, Handler handler, Callback callback) {
-        this(new Injector(context), handler, callback);
-    }
-
-    @VisibleForTesting
     RebootEvaluationCoordinator(Injector injector, Handler handler, Callback callback) {
         mInjector = injector;
         mHandler = handler;
@@ -270,20 +281,36 @@ final class RebootEvaluationCoordinator {
     }
 
     private void handleStartup(List<RebootRequest> requests) {
-        getWakeLock().acquire(mInjector.getWakeLockTimeoutMillis());
+        Log.i(TAG, "Starting up the reboot evaluation");
 
+        getWakeLock().acquire(mInjector.getWakeLockTimeoutMillis());
         mRequests = requests;
         mFailureReason = FAILURE_REASON_NONE;
+
+        int mechanism = RebootRequestMechanism.RESUME_ON_REBOOT;
         if (isAnyRegularRebootRequested()) {
-            mSelectedRebootMechanism = RebootRequestMechanism.REGULAR_REBOOT;
-        } else {
-            mSelectedRebootMechanism = RebootRequestMechanism.RESUME_ON_REBOOT;
+            Log.d(TAG, "Selected regular reboot mechanism due to an explicit request");
+            mechanism = RebootRequestMechanism.REGULAR_REBOOT;
+        } else if (!mInjector.getLsfkMonitor().isResumeOnRebootNecessary()) {
+            Log.d(
+                    TAG,
+                    "Selected regular reboot mechanism because resume-on-reboot is not necessary");
+            mechanism = RebootRequestMechanism.REGULAR_REBOOT;
         }
+
+        mSelectedRebootMechanism = mechanism;
         transitionToState(STATE_CONDITION_CHECK);
     }
 
     private void handleConditionCheck() {
         Log.i(TAG, "Checking pre-reboot conditions");
+
+        if (mSelectedRebootMechanism == RebootRequestMechanism.RESUME_ON_REBOOT
+                && !mInjector.getLsfkMonitor().isLsfkPrepared()) {
+            transitionToComplete(FAILURE_REASON_NOT_CAPTURED_LSKF);
+            return;
+        }
+
         // TODO(b/509440921): Integrate reboot conditions checks
         // TODO: Filter requests whose conditions have been met
         transitionToState(STATE_CLIENT_PREPARATION);
@@ -350,6 +377,11 @@ final class RebootEvaluationCoordinator {
     }
 
     private void handleReboot() {
+        if (!prepareSimPinReplayIfPossible()) {
+            transitionToComplete(FAILURE_REASON_SIM_PIN_REPLAY_FAILED);
+            return;
+        }
+
         @FailureReason
         int failureReason =
                 switch (mSelectedRebootMechanism) {
@@ -383,6 +415,11 @@ final class RebootEvaluationCoordinator {
 
     private @FailureReason int performResumeOnReboot() {
         Log.i(TAG, "Performing resume on reboot");
+
+        if (!mInjector.getLsfkMonitor().isLsfkPrepared()) {
+            return FAILURE_REASON_NOT_CAPTURED_LSKF;
+        }
+
         return switch (mInjector.performResumeOnReboot()) {
             case RecoverySystem.RESUME_ON_REBOOT_REBOOT_ERROR_LSKF_NOT_CAPTURED -> {
                 yield FAILURE_REASON_NOT_CAPTURED_LSKF;
@@ -391,6 +428,17 @@ final class RebootEvaluationCoordinator {
                 yield FAILURE_REASON_RESUME_ON_REBOOT_FAILED;
             }
         };
+    }
+
+    private boolean prepareSimPinReplayIfPossible() {
+        Log.i(TAG, "Preparing sim-pin replay");
+        try {
+            int result = mInjector.getTelephonyManager().prepareForUnattendedReboot();
+            return result == TelephonyManager.PREPARE_UNATTENDED_REBOOT_SUCCESS;
+        } catch (UnsupportedOperationException exception) {
+            Log.d(TAG, "Sim-pin replay operation failed because it's not supported");
+            return true;
+        }
     }
 
     private PowerManager.WakeLock getWakeLock() {
@@ -411,7 +459,6 @@ final class RebootEvaluationCoordinator {
     }
 
     private boolean isAnyRegularRebootRequested() {
-
         return mRequests.stream()
                 .anyMatch(r -> r.mechanism == RebootRequestMechanism.REGULAR_REBOOT);
     }

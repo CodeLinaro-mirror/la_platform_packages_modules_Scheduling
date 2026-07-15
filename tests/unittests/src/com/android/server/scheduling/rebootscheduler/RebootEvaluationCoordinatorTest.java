@@ -38,6 +38,7 @@ import android.scheduling.IRebootSchedulerListener;
 import android.scheduling.RebootClientId;
 import android.scheduling.RebootRequest;
 import android.scheduling.RebootRequestMechanism;
+import android.telephony.TelephonyManager;
 
 import com.android.dx.mockito.inline.extended.ExtendedMockito;
 import com.android.dx.mockito.inline.extended.StaticMockitoSession;
@@ -59,7 +60,9 @@ import java.util.Queue;
 public class RebootEvaluationCoordinatorTest {
 
     private RebootEvaluationCoordinator.Injector mMockInjector;
+    private LskfPreparationMonitor mMockLskfPreparationMonitor;
     private RebootEvaluationCoordinator.Callback mMockCallback;
+    private TelephonyManager mMockTelephonyManager;
 
     private RebootEvaluationCoordinator mCoordinator;
     private StaticMockitoSession mSession;
@@ -78,9 +81,19 @@ public class RebootEvaluationCoordinatorTest {
         mMockInjector = mock(RebootEvaluationCoordinator.Injector.class);
         mMockCallback = mock(RebootEvaluationCoordinator.Callback.class);
 
+        mMockLskfPreparationMonitor = mock(LskfPreparationMonitor.class);
+        when(mMockLskfPreparationMonitor.isResumeOnRebootNecessary()).thenReturn(true);
+        when(mMockLskfPreparationMonitor.isLsfkPrepared()).thenReturn(true);
+
         mMockWakeLock = mock(PowerManager.WakeLock.class);
         when(mMockInjector.createWakeLock()).thenReturn(mMockWakeLock);
         when(mMockInjector.getWakeLockTimeoutMillis()).thenReturn(WAKE_LOCK_TIMEOUT);
+        when(mMockInjector.getLsfkMonitor()).thenReturn(mMockLskfPreparationMonitor);
+
+        mMockTelephonyManager = mock(TelephonyManager.class);
+        when(mMockTelephonyManager.prepareForUnattendedReboot())
+                .thenReturn(TelephonyManager.PREPARE_UNATTENDED_REBOOT_SUCCESS);
+        when(mMockInjector.getTelephonyManager()).thenReturn(mMockTelephonyManager);
 
         mMockHandler = mock(Handler.class);
         doAnswer(
@@ -247,12 +260,41 @@ public class RebootEvaluationCoordinatorTest {
     }
 
     @Test
+    public void launch_simPinReplay_unsupportedOperation_success() {
+        RebootRequest request = createRebootRequest(RebootRequestMechanism.REGULAR_REBOOT, false);
+        doThrow(new UnsupportedOperationException())
+                .when(mMockTelephonyManager)
+                .prepareForUnattendedReboot();
+
+        mCoordinator.launch(Collections.singletonList(request));
+
+        assertFalse(mCoordinator.isExecuting());
+        verify(mMockInjector).performRegularReboot();
+        verify(mMockCallback)
+                .onRebootFailed(RebootEvaluationCoordinator.FAILURE_REASON_REGULAR_REBOOT_FAILED);
+    }
+
+    @Test
+    public void launch_simPinReplay_fails() {
+        RebootRequest request = createRebootRequest(RebootRequestMechanism.REGULAR_REBOOT, false);
+        when(mMockTelephonyManager.prepareForUnattendedReboot())
+                .thenReturn(TelephonyManager.PREPARE_UNATTENDED_REBOOT_ERROR);
+
+        mCoordinator.launch(Collections.singletonList(request));
+
+        assertFalse(mCoordinator.isExecuting());
+        verify(mMockInjector, never()).performRegularReboot();
+        verify(mMockCallback)
+                .onRebootFailed(RebootEvaluationCoordinator.FAILURE_REASON_SIM_PIN_REPLAY_FAILED);
+    }
+
+    @Test
     public void injector_performRegularReboot_success() throws Exception {
         Context context = mock(Context.class);
         PowerManager powerManager = mock(PowerManager.class);
         when(context.getSystemService(PowerManager.class)).thenReturn(powerManager);
         RebootEvaluationCoordinator.Injector injector =
-                new RebootEvaluationCoordinator.Injector(context);
+                new RebootEvaluationCoordinator.Injector(context, mMockLskfPreparationMonitor);
 
         injector.performRegularReboot();
 
@@ -268,7 +310,7 @@ public class RebootEvaluationCoordinatorTest {
         ExtendedMockito.doThrow(new IOException())
                 .when(() -> RecoverySystem.clearPrepareForUnattendedUpdate(context));
         RebootEvaluationCoordinator.Injector injector =
-                new RebootEvaluationCoordinator.Injector(context);
+                new RebootEvaluationCoordinator.Injector(context, mMockLskfPreparationMonitor);
 
         injector.performRegularReboot();
 
@@ -283,7 +325,7 @@ public class RebootEvaluationCoordinatorTest {
         when(context.getSystemService(PowerManager.class)).thenReturn(powerManager);
         doThrow(new UnsupportedOperationException()).when(powerManager).reboot(any());
         RebootEvaluationCoordinator.Injector injector =
-                new RebootEvaluationCoordinator.Injector(context);
+                new RebootEvaluationCoordinator.Injector(context, mMockLskfPreparationMonitor);
 
         injector.performRegularReboot();
 
@@ -302,7 +344,7 @@ public class RebootEvaluationCoordinatorTest {
                                 RecoverySystem.rebootAndApply(
                                         context, "Reboot performed by RebootScheduler", false));
         RebootEvaluationCoordinator.Injector injector =
-                new RebootEvaluationCoordinator.Injector(context);
+                new RebootEvaluationCoordinator.Injector(context, mMockLskfPreparationMonitor);
 
         int result = injector.performResumeOnReboot();
 
@@ -324,7 +366,7 @@ public class RebootEvaluationCoordinatorTest {
                                 RecoverySystem.rebootAndApply(
                                         context, "Reboot performed by RebootScheduler", false));
         RebootEvaluationCoordinator.Injector injector =
-                new RebootEvaluationCoordinator.Injector(context);
+                new RebootEvaluationCoordinator.Injector(context, mMockLskfPreparationMonitor);
 
         int result = injector.performResumeOnReboot();
 
@@ -344,7 +386,7 @@ public class RebootEvaluationCoordinatorTest {
         when(powerManager.newWakeLock(eq(PowerManager.PARTIAL_WAKE_LOCK), anyString()))
                 .thenReturn(mockWakeLock);
         RebootEvaluationCoordinator.Injector injector =
-                new RebootEvaluationCoordinator.Injector(context);
+                new RebootEvaluationCoordinator.Injector(context, mMockLskfPreparationMonitor);
 
         PowerManager.WakeLock wakeLock = injector.createWakeLock();
 
