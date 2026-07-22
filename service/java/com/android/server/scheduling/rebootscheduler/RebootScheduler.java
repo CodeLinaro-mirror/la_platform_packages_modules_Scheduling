@@ -36,11 +36,11 @@ import com.android.internal.annotations.GuardedBy;
 import com.android.internal.annotations.VisibleForTesting;
 import com.android.scheduling.flags.Flags;
 
-import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalTime;
 import java.time.ZoneId;
 import java.util.List;
+import java.util.concurrent.ThreadLocalRandom;
 
 /**
  * Manages the scheduling and execution of system reboots.
@@ -55,7 +55,7 @@ public class RebootScheduler implements RebootEvaluationCoordinator.Callback {
 
     private static final int DEFAULT_REBOOT_WINDOW_START_HOUR = 2;
     private static final int DEFAULT_REBOOT_WINDOW_END_HOUR = 4;
-    private static final Duration REBOOT_RETRIAL_TIMEOUT = Duration.ofMinutes(30);
+    private static final long REBOOT_PROCESS_MAX_DURATION_MILLIS = 20 * 60 * 1000;
 
     private static final String ACTION_REBOOT_EVALUATION =
             "com.android.server.scheduling.rebootscheduler.action.REBOOT_EVALUATION";
@@ -69,7 +69,7 @@ public class RebootScheduler implements RebootEvaluationCoordinator.Callback {
     private final RebootRequestTracker mRequestTracker;
 
     @GuardedBy("mRebootEvaluationSchedulingLock")
-    private @Nullable Instant mMinimumRebootTime = null;
+    private @Nullable Instant mEarliestRebootTime = null;
 
     @GuardedBy("mRebootEvaluationSchedulingLock")
     private @Nullable RebootWindowGroup mCurrentRebootGroup = null;
@@ -190,7 +190,7 @@ public class RebootScheduler implements RebootEvaluationCoordinator.Callback {
     private void rescheduleNextRebootEvaluation() {
         RebootWindowGroup rebootGroup =
                 mRequestTracker.findEarliestRebootWindowGroup(
-                        mRebootWindow, getDeviceCurrentZoneId(), getMinimumRebootTime());
+                        mRebootWindow, getDeviceCurrentZoneId(), getEarliestRebootTime());
 
         cancelPreviousRebootEvaluation();
         mCurrentRebootGroup = null;
@@ -201,8 +201,8 @@ public class RebootScheduler implements RebootEvaluationCoordinator.Callback {
 
         mLskfPreparationMonitor.launchPreparationIfNeeded();
         mCurrentRebootGroup = rebootGroup;
-        // TODO(b/509476399): Add fuzzing for reboot time
-        long evaluationTimeMillis = rebootGroup.getTimeInterval().getStartTime().toEpochMilli();
+
+        long evaluationTimeMillis = genRandomRebootTimeMillis(rebootGroup.getTimeInterval());
         Log.i(TAG, "Scheduling reboot for " + evaluationTimeMillis + " UTC time");
         scheduleRebootEvaluationAt(evaluationTimeMillis);
     }
@@ -236,22 +236,27 @@ public class RebootScheduler implements RebootEvaluationCoordinator.Callback {
 
     @Override
     public void onRebootFailed(@RebootEvaluationCoordinator.FailureReason int reason) {
-        // TODO: Handle reboot failures
-        Log.w(TAG, "Reboot evaluation failed with the following error: " + reason);
-    }
-
-    @GuardedBy("mRebootEvaluationSchedulingLock")
-    private void setMinimumRebootTime(@Nullable Instant minimumRebootTime) {
-        mMinimumRebootTime = minimumRebootTime;
-    }
-
-    @GuardedBy("mRebootEvaluationSchedulingLock")
-    private Instant getMinimumRebootTime() {
-        Instant minimumRebootTime = Instant.now();
-        if (mMinimumRebootTime != null && mMinimumRebootTime.isAfter(minimumRebootTime)) {
-            minimumRebootTime = mMinimumRebootTime;
+        Log.w(TAG, "Reboot evaluation failed with the error code: " + reason);
+        synchronized (mRebootEvaluationSchedulingLock) {
+            if (mCurrentRebootGroup != null) {
+                setEarliestRebootTime(mCurrentRebootGroup.getTimeInterval().getEndTime());
+            }
+            rescheduleNextRebootEvaluation();
         }
-        return minimumRebootTime;
+    }
+
+    @GuardedBy("mRebootEvaluationSchedulingLock")
+    private void setEarliestRebootTime(@Nullable Instant earliestRebootTime) {
+        mEarliestRebootTime = earliestRebootTime;
+    }
+
+    @GuardedBy("mRebootEvaluationSchedulingLock")
+    private Instant getEarliestRebootTime() {
+        Instant earliestRebootTime = Instant.now();
+        if (mEarliestRebootTime != null && mEarliestRebootTime.isAfter(earliestRebootTime)) {
+            earliestRebootTime = mEarliestRebootTime;
+        }
+        return earliestRebootTime;
     }
 
     @GuardedBy("mRebootEvaluationSchedulingLock")
@@ -331,6 +336,20 @@ public class RebootScheduler implements RebootEvaluationCoordinator.Callback {
         } finally {
             Binder.restoreCallingIdentity(clientIdToken);
         }
+    }
+
+    private long genRandomRebootTimeMillis(RebootWindowGroup.UtcTimeInterval timeInterval) {
+        long startTimeMillis = timeInterval.getStartTime().toEpochMilli();
+        long endTimeMillis = timeInterval.getEndTime().toEpochMilli();
+        long availableDurationMillis =
+                endTimeMillis - startTimeMillis - REBOOT_PROCESS_MAX_DURATION_MILLIS;
+
+        long evaluationTimeMillis = startTimeMillis;
+        if (availableDurationMillis > 0) {
+            evaluationTimeMillis += ThreadLocalRandom.current().nextLong(availableDurationMillis);
+        }
+
+        return evaluationTimeMillis;
     }
 
     private static long getCurrentTimestampSeconds() {

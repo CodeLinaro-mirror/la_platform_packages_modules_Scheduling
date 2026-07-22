@@ -31,6 +31,8 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import android.app.AlarmManager;
+import android.app.PendingIntent;
+import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
@@ -282,8 +284,8 @@ public class RebootSchedulerTest {
 
     @Test
     public void scheduleReboot_onAlarmTriggeredInWindow_launchesCoordinator() throws Exception {
-        ArgumentCaptor<android.content.BroadcastReceiver> receiverCaptor =
-                ArgumentCaptor.forClass(android.content.BroadcastReceiver.class);
+        ArgumentCaptor<BroadcastReceiver> receiverCaptor =
+                ArgumentCaptor.forClass(BroadcastReceiver.class);
         RebootScheduler allDayScheduler =
                 new RebootScheduler(
                         mContext,
@@ -360,6 +362,30 @@ public class RebootSchedulerTest {
                         eq(AlarmManager.RTC_WAKEUP),
                         anyLong(),
                         any(android.app.PendingIntent.class));
+    }
+
+    @Test
+    public void onRebootFailed_schedulesNextRebootForNextDay() throws Exception {
+        RebootRequest request = createWindowRequest("com.pkg", 0);
+        mockCallerWithCurrentUid("com.pkg");
+
+        mRebootScheduler.scheduleReboot(request);
+        ArgumentCaptor<Long> timeCaptor = ArgumentCaptor.forClass(Long.class);
+        verify(mAlarmManager, atLeastOnce())
+                .setExactAndAllowWhileIdle(
+                        eq(AlarmManager.RTC_WAKEUP),
+                        timeCaptor.capture(),
+                        any(PendingIntent.class));
+        long firstTime = timeCaptor.getAllValues().get(timeCaptor.getAllValues().size() - 1);
+        mRebootScheduler.onRebootFailed(0);
+
+        verify(mAlarmManager, atLeastOnce())
+                .setExactAndAllowWhileIdle(
+                        eq(AlarmManager.RTC_WAKEUP),
+                        timeCaptor.capture(),
+                        any(PendingIntent.class));
+        long secondTime = timeCaptor.getAllValues().get(timeCaptor.getAllValues().size() - 1);
+        assertThat(secondTime).isGreaterThan(firstTime);
     }
 
     private void mockCallerWithCurrentUid(String packageName) throws Exception {

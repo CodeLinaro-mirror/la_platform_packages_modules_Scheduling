@@ -106,7 +106,7 @@ class RebootRequestTracker {
      *
      * @param rebootWindow daily time window for reboots
      * @param zoneId the timezone in which the reboot window applies
-     * @param minimumRebootTime the earliest absolute time the reboot is allowed to occur
+     * @param earliestRebootTime the earliest absolute time the reboot is allowed to occur
      * @return a {@link RebootWindowGroup} containing the time interval and requests, or null if no
      *     window requests are pending
      */
@@ -114,7 +114,7 @@ class RebootRequestTracker {
     RebootWindowGroup findEarliestRebootWindowGroup(
             @NonNull RebootWindow rebootWindow,
             @NonNull ZoneId zoneId,
-            @NonNull Instant minimumRebootTime) {
+            @NonNull Instant earliestRebootTime) {
 
         if (mWindowRequests.isEmpty()) {
             return null;
@@ -122,7 +122,7 @@ class RebootRequestTracker {
 
         long earliestTimestampSeconds =
                 Math.max(
-                        minimumRebootTime.toEpochMilli() / 1000,
+                        earliestRebootTime.toEpochMilli() / 1000,
                         RebootTimeUtils.computeMinTimestampSeconds(mWindowRequests.first()));
 
         UtcTimeInterval rebootInterval =
