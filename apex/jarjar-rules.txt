@@ -1,2 +1,3 @@
 rule com.android.internal.util.Preconditions* com.android.scheduling.Preconditions@1
 rule com.android.modules.utils.** com.android.scheduling.@1
+rule com.google.protobuf.** com.android.server.scheduling.protobuf.@1

@@ -20,6 +20,7 @@ filegroup {
     name: "service-scheduling-sources",
     srcs: [
         "java/**/*.java",
+        "proto/**/*.proto",
     ],
 }
 
@@ -39,6 +40,9 @@ java_library {
         ":service-scheduling-sources",
         ":reboot-stats-parser",
     ],
+    proto: {
+        type: "lite",
+    },
     min_sdk_version: "31",
     defaults: [
         "framework-system-server-module-defaults",
@@ -53,6 +57,7 @@ java_library {
         "unsupportedappusage",
     ],
     static_libs: [
+        "libprotobuf-java-lite",
         "modules-utils-handlerexecutor",
         "modules-utils-locallog",
         "modules-utils-preconditions",

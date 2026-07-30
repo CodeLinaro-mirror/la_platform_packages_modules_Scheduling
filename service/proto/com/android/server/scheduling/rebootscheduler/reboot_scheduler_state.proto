@@ -1,0 +1,93 @@
+/*
+ * Copyright (C) 2026 The Android Open Source Project
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+syntax = "proto3";
+
+package com.android.server.scheduling.rebootscheduler;
+
+option java_package = "com.android.server.scheduling.rebootscheduler";
+option java_multiple_files = true;
+option optimize_for = LITE_RUNTIME;
+
+// Serialization for android.scheduling.RebootRequestMechanism
+enum RebootRequestMechanismProto {
+    REBOOT_REQUEST_MECHANISM_RESUME_ON_REBOOT = 0;
+    REBOOT_REQUEST_MECHANISM_REGULAR_REBOOT = 1;
+}
+
+// Serialization for android.scheduling.RebootRequestMode
+enum RebootRequestModeProto {
+    REBOOT_REQUEST_MODE_IMMEDIATE_WHEN_READY = 0;
+    REBOOT_REQUEST_MODE_WITHIN_WINDOW = 1;
+}
+
+// Serialization for android.scheduling.RebootRequestUrgency
+enum RebootRequestUrgencyProto {
+    REBOOT_REQUEST_URGENCY_NORMAL = 0;
+    REBOOT_REQUEST_URGENCY_SECURITY_SENSITIVE = 1;
+    REBOOT_REQUEST_URGENCY_CRITICAL = 2;
+}
+
+// Serialization for android.scheduling.RebootClientId
+message RebootClientIdProto {
+    int32 uid = 1;
+    string package_name = 2;
+    optional string tag = 3;
+}
+
+// Serialization for android.scheduling.RebootRequestConditions
+message RebootRequestConditionsProto {
+    bool is_charging_required = 1;
+    int64 minimum_space_bytes = 2;
+    int32 minimum_battery_percentage = 3;
+}
+
+// Serialization for android.scheduling.RebootRequest
+message RebootRequestProto {
+    RebootClientIdProto client_id = 1;
+    int64 timestamp_seconds = 2;
+    optional string reason = 3;
+    int64 delay_seconds = 4;
+    bool requires_pre_reboot_notification = 5;
+    RebootRequestMechanismProto mechanism = 6;
+    RebootRequestModeProto mode = 7;
+    RebootRequestConditionsProto conditions = 8;
+    RebootRequestUrgencyProto urgency = 9;
+}
+
+// Serialization for java.time.LocalTime
+message LocalTimeProto {
+    int32 hour = 1;
+    int32 minute = 2;
+}
+
+// Serialization for android.scheduling.RebootWindow
+message RebootWindowProto {
+    LocalTimeProto start_time = 1;
+    LocalTimeProto end_time = 2;
+}
+
+// Root message serialized to DE storage via AtomicFile
+message RebootSchedulerStateProto {
+    // The globally active unified reboot window
+    optional RebootWindowProto unified_reboot_window = 1;
+
+    // Persisted immediate reboot requests queue
+    repeated RebootRequestProto immediate_requests = 2;
+
+    // Persisted windowed reboot requests queue
+    repeated RebootRequestProto window_requests = 3;
+}
