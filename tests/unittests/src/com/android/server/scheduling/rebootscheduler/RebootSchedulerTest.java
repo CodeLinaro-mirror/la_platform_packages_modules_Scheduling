@@ -42,6 +42,7 @@ import android.scheduling.RebootClientId;
 import android.scheduling.RebootRequest;
 import android.scheduling.RebootRequestMode;
 import android.scheduling.RebootWindow;
+import android.scheduling.UnifiedRebootWindow;
 
 import androidx.test.InstrumentationRegistry;
 
@@ -170,13 +171,32 @@ public class RebootSchedulerTest {
     }
 
     @Test
+    public void enforcePermissionsForRebootWindowChange_permissionGranted_doesNotThrow() {
+        ExtendedMockito.doReturn(android.content.pm.PackageManager.PERMISSION_GRANTED)
+                .when(mContext)
+                .checkCallingOrSelfPermission(android.Manifest.permission.REBOOT);
+
+        mRebootScheduler.enforcePermissionsForRebootWindowChange();
+    }
+
+    @Test
+    public void enforcePermissionsForRebootWindowChange_permissionDenied_throwsSecurityException() {
+        ExtendedMockito.doReturn(android.content.pm.PackageManager.PERMISSION_DENIED)
+                .when(mContext)
+                .checkCallingOrSelfPermission(android.Manifest.permission.REBOOT);
+
+        assertThrows(
+                SecurityException.class,
+                () -> mRebootScheduler.enforcePermissionsForRebootWindowChange());
+    }
+
+    @Test
     public void enforcePackageValidity_validPackage_doesNotThrow() throws Exception {
         int callingUid = Binder.getCallingUid();
         ExtendedMockito.doReturn(callingUid)
                 .when(mMockPackageManager)
                 .getPackageUid(eq("com.pkg"), anyInt());
 
-        // Should not throw any exception
         mRebootScheduler.enforcePackageValidity("com.pkg");
     }
 
@@ -199,6 +219,39 @@ public class RebootSchedulerTest {
 
         assertThrows(
                 SecurityException.class, () -> mRebootScheduler.enforcePackageValidity("com.pkg"));
+    }
+
+    @Test
+    public void getUnifiedRebootWindow_returnsCurrentWindow() {
+        UnifiedRebootWindow window = mRebootScheduler.getUnifiedRebootWindow();
+
+        assertThat(window).isNotNull();
+        assertThat(window.startTimeMinutesOfDay).isEqualTo(2 * 60);
+        assertThat(window.endTimeMinutesOfDay).isEqualTo(4 * 60);
+    }
+
+    @Test
+    public void setUnifiedRebootWindow_updatesWindow() {
+        UnifiedRebootWindow newWindow = new UnifiedRebootWindow();
+        newWindow.startTimeMinutesOfDay = 3 * 60;
+        newWindow.endTimeMinutesOfDay = 5 * 60;
+
+        mRebootScheduler.setUnifiedRebootWindow(newWindow);
+
+        UnifiedRebootWindow updatedWindow = mRebootScheduler.getUnifiedRebootWindow();
+        assertThat(updatedWindow.startTimeMinutesOfDay).isEqualTo(3 * 60);
+        assertThat(updatedWindow.endTimeMinutesOfDay).isEqualTo(5 * 60);
+    }
+
+    @Test
+    public void setUnifiedRebootWindow_permissionDenied_throwsSecurityException() {
+        ExtendedMockito.doReturn(android.content.pm.PackageManager.PERMISSION_DENIED)
+                .when(mContext)
+                .checkCallingOrSelfPermission(android.Manifest.permission.REBOOT);
+
+        UnifiedRebootWindow window = new UnifiedRebootWindow();
+        assertThrows(
+                SecurityException.class, () -> mRebootScheduler.setUnifiedRebootWindow(window));
     }
 
     @Test
