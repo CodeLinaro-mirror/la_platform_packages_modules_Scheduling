@@ -33,6 +33,7 @@ import android.util.Log;
 
 import com.android.internal.util.Preconditions;
 import com.android.scheduling.flags.Flags;
+import com.android.server.scheduling.rebootscheduler.condition.Engine;
 import com.android.server.scheduling.rebootscheduler.connection.OneShotServiceCall;
 import com.android.server.scheduling.rebootscheduler.connection.RebootListenerCallsFactory;
 import com.android.server.scheduling.rebootscheduler.connection.RebootListenerCallsFactory.PreparedRebootResult;
@@ -40,7 +41,9 @@ import com.android.server.scheduling.rebootscheduler.connection.SequentialServic
 
 import java.io.IOException;
 import java.lang.annotation.Retention;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.stream.Collectors;
 
@@ -79,6 +82,9 @@ final class RebootEvaluationCoordinator {
     /** Failure dure to SIM-Pin replay error. */
     static final int FAILURE_REASON_SIM_PIN_REPLAY_FAILED = 6;
 
+    /** Failure because pre-reboot conditions are not met. */
+    static final int FAILURE_REASON_REBOOT_CONDITIONS_NOT_MET = 7;
+
     /** Denotes the reason for a reboot failure. */
     @Retention(SOURCE)
     @IntDef({
@@ -89,6 +95,7 @@ final class RebootEvaluationCoordinator {
         FAILURE_REASON_REGULAR_REBOOT_FAILED,
         FAILURE_REASON_CLIENT_NOTIFICATION_FAILED,
         FAILURE_REASON_SIM_PIN_REPLAY_FAILED,
+        FAILURE_REASON_REBOOT_CONDITIONS_NOT_MET,
     })
     @interface FailureReason {}
 
@@ -148,12 +155,18 @@ final class RebootEvaluationCoordinator {
         private final LskfPreparationMonitor mLskfMonitor;
         private final PowerManager mPowerManager;
         private final TelephonyManager mTelephonyManager;
+        private final Engine mEngine;
 
         Injector(Context context, LskfPreparationMonitor lskfMonitor) {
+            this(context, lskfMonitor, new Engine(context, requests -> {}));
+        }
+
+        Injector(Context context, LskfPreparationMonitor lskfMonitor, Engine engine) {
             mContext = context;
             mLskfMonitor = lskfMonitor;
             mPowerManager = context.getSystemService(PowerManager.class);
             mTelephonyManager = context.getSystemService(TelephonyManager.class);
+            mEngine = engine;
         }
 
         /** Returns the context associated with this injector. */
@@ -177,6 +190,10 @@ final class RebootEvaluationCoordinator {
 
         TelephonyManager getTelephonyManager() {
             return mTelephonyManager;
+        }
+
+        Engine getEngine() {
+            return mEngine;
         }
 
         /**
@@ -311,8 +328,14 @@ final class RebootEvaluationCoordinator {
             return;
         }
 
-        // TODO(b/509440921): Integrate reboot conditions checks
-        // TODO: Filter requests whose conditions have been met
+        Set<RebootRequest> eligibleRequests =
+                mInjector.getEngine().filterEligibleRequests(mRequests);
+        if (eligibleRequests.isEmpty()) {
+            transitionToComplete(FAILURE_REASON_REBOOT_CONDITIONS_NOT_MET);
+            return;
+        }
+
+        mRequests = new ArrayList<>(eligibleRequests);
         transitionToState(STATE_CLIENT_PREPARATION);
     }
 

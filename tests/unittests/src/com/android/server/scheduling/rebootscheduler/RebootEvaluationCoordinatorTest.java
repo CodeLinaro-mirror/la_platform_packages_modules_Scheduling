@@ -95,6 +95,14 @@ public class RebootEvaluationCoordinatorTest {
                 .thenReturn(TelephonyManager.PREPARE_UNATTENDED_REBOOT_SUCCESS);
         when(mMockInjector.getTelephonyManager()).thenReturn(mMockTelephonyManager);
 
+        com.android.server.scheduling.rebootscheduler.condition.Engine mockEngine =
+                mock(com.android.server.scheduling.rebootscheduler.condition.Engine.class);
+        when(mockEngine.filterEligibleRequests(any())).thenAnswer(invocation -> {
+            java.util.List<RebootRequest> requests = invocation.getArgument(0);
+            return requests != null ? new java.util.HashSet<>(requests) : new java.util.HashSet<>();
+        });
+        when(mMockInjector.getEngine()).thenReturn(mockEngine);
+
         mMockHandler = mock(Handler.class);
         doAnswer(
                         invocation -> {
@@ -392,6 +400,101 @@ public class RebootEvaluationCoordinatorTest {
 
         assertEquals(mockWakeLock, wakeLock);
         verify(powerManager).newWakeLock(eq(PowerManager.PARTIAL_WAKE_LOCK), anyString());
+    }
+
+    @Test
+    public void launch_conditionsNotMet_failsWithRebootConditionsNotMet() {
+        com.android.server.scheduling.rebootscheduler.condition.Engine mockEngine =
+                mock(com.android.server.scheduling.rebootscheduler.condition.Engine.class);
+        when(mockEngine.filterEligibleRequests(any())).thenReturn(Collections.emptySet());
+        when(mMockInjector.getEngine()).thenReturn(mockEngine);
+
+        RebootRequest request = createRebootRequest(RebootRequestMechanism.REGULAR_REBOOT, false);
+
+        mCoordinator.launch(Collections.singletonList(request));
+
+        assertFalse(mCoordinator.isExecuting());
+        verify(mMockInjector, never()).performRegularReboot();
+        verify(mMockCallback)
+                .onRebootFailed(
+                        RebootEvaluationCoordinator.FAILURE_REASON_REBOOT_CONDITIONS_NOT_MET);
+    }
+
+    @Test
+    public void launch_conditionsMetForSubset_filtersRequests() {
+        RebootRequest request1 = createRebootRequest(RebootRequestMechanism.REGULAR_REBOOT, true);
+        RebootRequest request2 = createRebootRequest(RebootRequestMechanism.REGULAR_REBOOT, true);
+
+        com.android.server.scheduling.rebootscheduler.condition.Engine mockEngine =
+                mock(com.android.server.scheduling.rebootscheduler.condition.Engine.class);
+        when(mockEngine.filterEligibleRequests(any()))
+                .thenReturn(Collections.singleton(request1));
+        when(mMockInjector.getEngine()).thenReturn(mockEngine);
+
+        PreparedRebootResult mockResult = mock(PreparedRebootResult.class);
+        when(mockResult.isSuccessful()).thenReturn(true);
+        mockPreparedRebootCall(request1, mockResult, OneShotServiceCall.FAILURE_TYPE_NONE);
+
+        mCoordinator.launch(Arrays.asList(request1, request2));
+
+        assertFalse(mCoordinator.isExecuting());
+        verify(mMockInjector).createPreparedRebootCall(request1);
+        verify(mMockInjector, never()).createPreparedRebootCall(request2);
+        verify(mMockInjector).performRegularReboot();
+    }
+
+    @Test
+    public void injector_getEngine_returnsEngine() {
+        Context context = mock(Context.class);
+        PowerManager powerManager = mock(PowerManager.class);
+        when(context.getSystemService(PowerManager.class)).thenReturn(powerManager);
+        com.android.server.scheduling.rebootscheduler.condition.Engine engine =
+                mock(com.android.server.scheduling.rebootscheduler.condition.Engine.class);
+        RebootEvaluationCoordinator.Injector injector =
+                new RebootEvaluationCoordinator.Injector(context, mMockLskfPreparationMonitor,
+                        engine);
+
+        assertEquals(engine, injector.getEngine());
+    }
+
+    @Test
+    public void launch_multipleRequests_allIneligible_failsWithRebootConditionsNotMet() {
+        RebootRequest req1 = createRebootRequest(RebootRequestMechanism.REGULAR_REBOOT, true);
+        RebootRequest req2 = createRebootRequest(RebootRequestMechanism.RESUME_ON_REBOOT, true);
+
+        com.android.server.scheduling.rebootscheduler.condition.Engine mockEngine =
+                mock(com.android.server.scheduling.rebootscheduler.condition.Engine.class);
+        when(mockEngine.filterEligibleRequests(any())).thenReturn(Collections.emptySet());
+        when(mMockInjector.getEngine()).thenReturn(mockEngine);
+
+        mCoordinator.launch(Arrays.asList(req1, req2));
+
+        assertFalse(mCoordinator.isExecuting());
+        verify(mMockInjector, never()).performRegularReboot();
+        verify(mMockInjector, never()).performResumeOnReboot();
+        verify(mMockInjector, never()).createPreparedRebootCall(any());
+        verify(mMockCallback)
+                .onRebootFailed(
+                        RebootEvaluationCoordinator.FAILURE_REASON_REBOOT_CONDITIONS_NOT_MET);
+    }
+
+    @Test
+    public void launch_resumeOnReboot_conditionsNotMet_failsWithRebootConditionsNotMet() {
+        RebootRequest request = createRebootRequest(RebootRequestMechanism.RESUME_ON_REBOOT, false);
+        when(mMockLskfPreparationMonitor.isLsfkPrepared()).thenReturn(true);
+
+        com.android.server.scheduling.rebootscheduler.condition.Engine mockEngine =
+                mock(com.android.server.scheduling.rebootscheduler.condition.Engine.class);
+        when(mockEngine.filterEligibleRequests(any())).thenReturn(Collections.emptySet());
+        when(mMockInjector.getEngine()).thenReturn(mockEngine);
+
+        mCoordinator.launch(Collections.singletonList(request));
+
+        assertFalse(mCoordinator.isExecuting());
+        verify(mMockInjector, never()).performResumeOnReboot();
+        verify(mMockCallback)
+                .onRebootFailed(
+                        RebootEvaluationCoordinator.FAILURE_REASON_REBOOT_CONDITIONS_NOT_MET);
     }
 
     private RebootRequest createRebootRequest(
