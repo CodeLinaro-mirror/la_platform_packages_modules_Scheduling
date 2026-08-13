@@ -47,6 +47,8 @@ import android.scheduling.IRebootReadinessManager;
 import android.scheduling.IRequestRebootReadinessStatusListener;
 import android.scheduling.RebootClientId;
 import android.scheduling.RebootRequest;
+import android.scheduling.RebootWindow;
+import android.scheduling.UnifiedRebootWindow;
 import android.scheduling.RebootReadinessManager;
 import android.util.ArraySet;
 import android.util.Log;
@@ -361,6 +363,28 @@ public class RebootReadinessManagerService extends IRebootReadinessManager.Stub 
         mContext.enforceCallingPermission(Manifest.permission.SIGNAL_REBOOT_READINESS,
                 "Caller does not have SIGNAL_REBOOT_READINESS permission.");
         mCallbacks.unregister(callback);
+    }
+
+    @Override
+    @RequiresFlag(Flags.FLAG_ENABLE_REBOOT_SCHEDULER_IMPLEMENTATION)
+    public UnifiedRebootWindow getUnifiedRebootWindow() {
+        if (mRebootScheduler == null) {
+            Log.w(TAG, "Reboot scheduler feature is disabled.");
+            return null;
+        }
+
+        return mRebootScheduler.getUnifiedRebootWindow();
+    }
+
+    @Override
+    @RequiresFlag(Flags.FLAG_ENABLE_REBOOT_SCHEDULER_IMPLEMENTATION)
+    public void setUnifiedRebootWindow(UnifiedRebootWindow window) {
+        if (mRebootScheduler == null) {
+            Log.w(TAG, "Reboot scheduler feature is disabled.");
+            return;
+        }
+
+        mRebootScheduler.setUnifiedRebootWindow(window);
     }
 
     @Override

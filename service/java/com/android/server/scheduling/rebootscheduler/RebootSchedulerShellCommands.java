@@ -261,8 +261,10 @@ public final class RebootSchedulerShellCommands {
         pw.println(indent + "    Schedules a system reboot. Available options:");
         pw.println(indent + "    [--client-tag <TAG>] [--delay-seconds <SECONDS>]");
         pw.println(indent + "    [--requires-pre-reboot-notification] [--mechanism <regular|ror>]");
-        pw.println(indent + "    [--mode <immediate|window>] "
-                + "[--urgency <normal|sensitive|critical>]");
+        pw.println(
+                indent
+                        + "    [--mode <immediate|window>] "
+                        + "[--urgency <normal|sensitive|critical>]");
         pw.println(indent + "    [--is-charging-required]");
         pw.println(
                 indent

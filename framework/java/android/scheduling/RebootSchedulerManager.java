@@ -29,8 +29,6 @@ import android.util.Log;
 
 import com.android.scheduling.flags.Flags;
 
-import java.time.LocalTime;
-
 /**
  * Manages the scheduling and execution of system reboots to minimize user disruption.
  *
@@ -89,8 +87,11 @@ public final class RebootSchedulerManager {
      */
     @SystemApi
     public @NonNull RebootWindow getUnifiedRebootWindow() {
-        Log.w(TAG, "getUnifiedRebootWindow is not implemented");
-        return new RebootWindow(LocalTime.of(0, 0), LocalTime.of(0, 0));
+        try {
+            return AidlConverter.toRebootWindow(mService.getUnifiedRebootWindow());
+        } catch (RemoteException e) {
+            throw e.rethrowFromSystemServer();
+        }
     }
 
     /**
@@ -103,7 +104,11 @@ public final class RebootSchedulerManager {
     @SystemApi(client = SystemApi.Client.MODULE_LIBRARIES)
     @RequiresPermission(android.Manifest.permission.REBOOT)
     public void setUnifiedRebootWindow(@NonNull RebootWindow window) {
-        Log.w(TAG, "setUnifiedRebootWindow is not implemented");
+        try {
+            mService.setUnifiedRebootWindow(AidlConverter.toUnifiedRebootWindow(window));
+        } catch (RemoteException e) {
+            throw e.rethrowFromSystemServer();
+        }
     }
 
     /**

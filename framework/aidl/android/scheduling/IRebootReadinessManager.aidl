@@ -19,6 +19,7 @@ package android.scheduling;
 import android.scheduling.IRequestRebootReadinessStatusListener;
 import android.scheduling.RebootClientId;
 import android.scheduling.RebootRequest;
+import android.scheduling.UnifiedRebootWindow;
 
 /**
  * The service that holds both the implementation for reboot readiness and reboot scheduler.
@@ -39,4 +40,6 @@ interface IRebootReadinessManager {
     /** Reboot scheduler implementation */
     void scheduleReboot(in RebootRequest request);
     void cancelReboot(in RebootClientId clientId);
+    UnifiedRebootWindow getUnifiedRebootWindow();
+    void setUnifiedRebootWindow(in UnifiedRebootWindow window);
 }

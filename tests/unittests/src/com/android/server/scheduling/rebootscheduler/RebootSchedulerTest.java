@@ -37,16 +37,21 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.os.Binder;
+import android.os.Handler;
+import android.os.HandlerThread;
 import android.os.RecoverySystem;
 import android.scheduling.RebootClientId;
 import android.scheduling.RebootRequest;
 import android.scheduling.RebootRequestMode;
 import android.scheduling.RebootWindow;
+import android.scheduling.UnifiedRebootWindow;
+import android.util.AtomicFile;
 
-import androidx.test.InstrumentationRegistry;
+import androidx.test.platform.app.InstrumentationRegistry;
 
 import com.android.dx.mockito.inline.extended.ExtendedMockito;
 import com.android.dx.mockito.inline.extended.StaticMockitoSession;
+import com.android.modules.utils.BackgroundThread;
 
 import org.junit.After;
 import org.junit.Before;
@@ -55,6 +60,11 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.InOrder;
 import org.mockito.quality.Strictness;
 
+import java.io.File;
+import java.io.FileInputStream;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+
 public class RebootSchedulerTest {
 
     private Context mContext;
@@ -62,6 +72,7 @@ public class RebootSchedulerTest {
     private PackageManager mMockPackageManager;
 
     private StaticMockitoSession mSession;
+    private HandlerThread mHandlerThread;
 
     private RebootScheduler mRebootScheduler;
     private RebootRequestTracker mRequestTracker;
@@ -75,9 +86,15 @@ public class RebootSchedulerTest {
                         .mockStatic(RecoverySystem.class)
                         .strictness(Strictness.LENIENT)
                         .startMocking();
-        mContext = spy(InstrumentationRegistry.getContext());
+        mContext = spy(InstrumentationRegistry.getInstrumentation().getContext());
         mAlarmManager = spy(mContext.getSystemService(AlarmManager.class));
-        mRequestTracker = new RebootRequestTracker();
+        mHandlerThread = new HandlerThread("RebootSchedulerTest");
+        mHandlerThread.start();
+        File tempFile = File.createTempFile("scheduler_test", ".pb");
+        tempFile.deleteOnExit();
+        mRequestTracker =
+                new RebootRequestTracker(
+                        new AtomicFile(tempFile), new Handler(mHandlerThread.getLooper()));
         mRebootCoordinator = ExtendedMockito.mock(RebootEvaluationCoordinator.class);
 
         mMockPackageManager = ExtendedMockito.mock(PackageManager.class);
@@ -103,6 +120,9 @@ public class RebootSchedulerTest {
 
     @After
     public void tearDown() {
+        if (mHandlerThread != null) {
+            mHandlerThread.quitSafely();
+        }
         mSession.finishMocking();
     }
 
@@ -170,13 +190,32 @@ public class RebootSchedulerTest {
     }
 
     @Test
+    public void enforcePermissionsForRebootWindowChange_permissionGranted_doesNotThrow() {
+        ExtendedMockito.doReturn(android.content.pm.PackageManager.PERMISSION_GRANTED)
+                .when(mContext)
+                .checkCallingOrSelfPermission(android.Manifest.permission.REBOOT);
+
+        mRebootScheduler.enforcePermissionsForRebootWindowChange();
+    }
+
+    @Test
+    public void enforcePermissionsForRebootWindowChange_permissionDenied_throwsSecurityException() {
+        ExtendedMockito.doReturn(android.content.pm.PackageManager.PERMISSION_DENIED)
+                .when(mContext)
+                .checkCallingOrSelfPermission(android.Manifest.permission.REBOOT);
+
+        assertThrows(
+                SecurityException.class,
+                () -> mRebootScheduler.enforcePermissionsForRebootWindowChange());
+    }
+
+    @Test
     public void enforcePackageValidity_validPackage_doesNotThrow() throws Exception {
         int callingUid = Binder.getCallingUid();
         ExtendedMockito.doReturn(callingUid)
                 .when(mMockPackageManager)
                 .getPackageUid(eq("com.pkg"), anyInt());
 
-        // Should not throw any exception
         mRebootScheduler.enforcePackageValidity("com.pkg");
     }
 
@@ -202,11 +241,44 @@ public class RebootSchedulerTest {
     }
 
     @Test
+    public void getUnifiedRebootWindow_returnsCurrentWindow() {
+        UnifiedRebootWindow window = mRebootScheduler.getUnifiedRebootWindow();
+
+        assertThat(window).isNotNull();
+        assertThat(window.startTimeMinutesOfDay).isEqualTo(2 * 60);
+        assertThat(window.endTimeMinutesOfDay).isEqualTo(4 * 60);
+    }
+
+    @Test
+    public void setUnifiedRebootWindow_updatesWindow() {
+        UnifiedRebootWindow newWindow = new UnifiedRebootWindow();
+        newWindow.startTimeMinutesOfDay = 3 * 60;
+        newWindow.endTimeMinutesOfDay = 5 * 60;
+
+        mRebootScheduler.setUnifiedRebootWindow(newWindow);
+
+        UnifiedRebootWindow updatedWindow = mRebootScheduler.getUnifiedRebootWindow();
+        assertThat(updatedWindow.startTimeMinutesOfDay).isEqualTo(3 * 60);
+        assertThat(updatedWindow.endTimeMinutesOfDay).isEqualTo(5 * 60);
+    }
+
+    @Test
+    public void setUnifiedRebootWindow_permissionDenied_throwsSecurityException() {
+        ExtendedMockito.doReturn(android.content.pm.PackageManager.PERMISSION_DENIED)
+                .when(mContext)
+                .checkCallingOrSelfPermission(android.Manifest.permission.REBOOT);
+
+        UnifiedRebootWindow window = new UnifiedRebootWindow();
+        assertThrows(
+                SecurityException.class, () -> mRebootScheduler.setUnifiedRebootWindow(window));
+    }
+
+    @Test
     public void scheduleReboot_addsRequestAndSchedulesAlarm() throws Exception {
         RebootRequest request = createWindowRequest("com.pkg", 0);
         mockCallerWithCurrentUid("com.pkg");
 
-        mRebootScheduler.scheduleReboot(request);
+        scheduleReboot(request);
 
         assertThat(request.timestampSeconds).isGreaterThan(0L);
         assertThat(mRequestTracker.getClientRequest(request.clientId)).isEqualTo(request);
@@ -225,7 +297,7 @@ public class RebootSchedulerTest {
         RebootRequest request = createImmediateRequest("com.pkg");
         mockCallerWithCurrentUid("com.pkg");
 
-        mRebootScheduler.scheduleReboot(request);
+        scheduleReboot(request);
 
         assertThat(request.timestampSeconds).isGreaterThan(0L);
         assertThat(mRequestTracker.getClientRequest(request.clientId)).isEqualTo(request);
@@ -241,8 +313,8 @@ public class RebootSchedulerTest {
         mockCallerWithCurrentUid("com.pkg1");
         mockCallerWithCurrentUid("com.pkg2");
 
-        mRebootScheduler.scheduleReboot(immediateRequest);
-        mRebootScheduler.scheduleReboot(windowRequest);
+        scheduleReboot(immediateRequest);
+        scheduleReboot(windowRequest);
 
         assertThat(mRequestTracker.getClientRequest(immediateRequest.clientId))
                 .isEqualTo(immediateRequest);
@@ -261,8 +333,8 @@ public class RebootSchedulerTest {
         RebootRequest request2 = createWindowRequest("com.pkg1", 432432432);
         mockCallerWithCurrentUid("com.pkg1");
 
-        mRebootScheduler.scheduleReboot(request1);
-        mRebootScheduler.scheduleReboot(request2);
+        scheduleReboot(request1);
+        scheduleReboot(request2);
 
         assertThat(mRequestTracker.getClientRequest(createClientId("com.pkg1")))
                 .isEqualTo(request2);
@@ -302,7 +374,7 @@ public class RebootSchedulerTest {
         mockCallerWithCurrentUid("com.pkg");
         when(mRebootCoordinator.isExecuting()).thenReturn(false);
 
-        allDayScheduler.scheduleReboot(request);
+        scheduleReboot(allDayScheduler, request);
         verify(mAlarmManager)
                 .setExactAndAllowWhileIdle(
                         anyInt(), anyLong(), any(android.app.PendingIntent.class));
@@ -316,8 +388,8 @@ public class RebootSchedulerTest {
         RebootRequest request = createWindowRequest("com.pkg", 0);
         mockCallerWithCurrentUid("com.pkg");
 
-        mRebootScheduler.scheduleReboot(request);
-        mRebootScheduler.cancelReboot(request.clientId);
+        scheduleReboot(request);
+        cancelReboot(request.clientId);
 
         assertThat(mRequestTracker.getClientRequest(request.clientId)).isNull();
         InOrder inOrder = inOrder(mAlarmManager);
@@ -337,9 +409,9 @@ public class RebootSchedulerTest {
         mockCallerWithCurrentUid("com.pkg1");
         mockCallerWithCurrentUid("com.pkg2");
 
-        mRebootScheduler.scheduleReboot(request1);
-        mRebootScheduler.scheduleReboot(request2);
-        mRebootScheduler.cancelReboot(request1.clientId);
+        scheduleReboot(request1);
+        scheduleReboot(request2);
+        cancelReboot(request1.clientId);
 
         assertThat(mRequestTracker.getClientRequest(request1.clientId)).isNull();
         assertThat(mRequestTracker.getClientRequest(request2.clientId)).isEqualTo(request2);
@@ -369,7 +441,7 @@ public class RebootSchedulerTest {
         RebootRequest request = createWindowRequest("com.pkg", 0);
         mockCallerWithCurrentUid("com.pkg");
 
-        mRebootScheduler.scheduleReboot(request);
+        scheduleReboot(request);
         ArgumentCaptor<Long> timeCaptor = ArgumentCaptor.forClass(Long.class);
         verify(mAlarmManager, atLeastOnce())
                 .setExactAndAllowWhileIdle(
@@ -386,6 +458,109 @@ public class RebootSchedulerTest {
                         any(PendingIntent.class));
         long secondTime = timeCaptor.getAllValues().get(timeCaptor.getAllValues().size() - 1);
         assertThat(secondTime).isGreaterThan(firstTime);
+    }
+
+    @Test
+    public void testScheduleReboot_SavesStateToDisk() throws Exception {
+        File filesDir = InstrumentationRegistry.getInstrumentation().getContext().getFilesDir();
+        filesDir.mkdirs();
+        File testStateFile = new File(filesDir, "reboot_state_" + System.nanoTime() + ".pb");
+        AtomicFile stateFile = new AtomicFile(testStateFile);
+        Handler bgHandler = BackgroundThread.getHandler();
+        RebootRequestTracker requestTracker = new RebootRequestTracker(stateFile, bgHandler);
+        RebootScheduler scheduler =
+                new RebootScheduler(
+                        mContext,
+                        new RebootWindow(
+                                java.time.LocalTime.of(2, 0), java.time.LocalTime.of(4, 0)),
+                        requestTracker,
+                        mMockLskfMonitor,
+                        mRebootCoordinator);
+
+        mockCallerWithCurrentUid("com.pkg");
+        RebootRequest request = createImmediateRequest("com.pkg");
+        scheduler.scheduleReboot(request);
+
+        try {
+            waitForBackgroundThread(bgHandler);
+
+            try (FileInputStream fis = stateFile.openRead()) {
+                RebootSchedulerStateProto stateProto = RebootSchedulerStateProto.parseFrom(fis);
+                assertThat(stateProto.getImmediateRequestsCount()).isEqualTo(1);
+                assertThat(stateProto.getImmediateRequests(0).getClientId().getPackageName())
+                        .isEqualTo("com.pkg");
+            }
+        } finally {
+            stateFile.delete();
+        }
+    }
+
+    @Test
+    public void testCancelReboot_SavesStateToDisk() throws Exception {
+        File filesDir = InstrumentationRegistry.getInstrumentation().getContext().getFilesDir();
+        filesDir.mkdirs();
+        File testStateFile = new File(filesDir, "reboot_state_" + System.nanoTime() + ".pb");
+        AtomicFile stateFile = new AtomicFile(testStateFile);
+        Handler bgHandler = BackgroundThread.getHandler();
+        RebootRequestTracker requestTracker = new RebootRequestTracker(stateFile, bgHandler);
+        RebootScheduler scheduler =
+                new RebootScheduler(
+                        mContext,
+                        new RebootWindow(
+                                java.time.LocalTime.of(2, 0), java.time.LocalTime.of(4, 0)),
+                        requestTracker,
+                        mMockLskfMonitor,
+                        mRebootCoordinator);
+
+        mockCallerWithCurrentUid("com.pkg");
+        RebootRequest request = createImmediateRequest("com.pkg");
+        scheduler.scheduleReboot(request);
+
+        try {
+            waitForBackgroundThread(bgHandler);
+
+            try (FileInputStream fis = stateFile.openRead()) {
+                RebootSchedulerStateProto stateProto = RebootSchedulerStateProto.parseFrom(fis);
+                assertThat(stateProto.getImmediateRequestsCount()).isEqualTo(1);
+            }
+
+            scheduler.cancelReboot(request.clientId);
+
+            waitForBackgroundThread(bgHandler);
+
+            try (FileInputStream fis = stateFile.openRead()) {
+                RebootSchedulerStateProto stateProto = RebootSchedulerStateProto.parseFrom(fis);
+                assertThat(stateProto.getImmediateRequestsCount()).isEqualTo(0);
+            }
+        } finally {
+            stateFile.delete();
+        }
+    }
+
+    private void waitForBackground() {
+        if (mHandlerThread == null) return;
+        Handler handler = new Handler(mHandlerThread.getLooper());
+        CountDownLatch latch = new CountDownLatch(1);
+        handler.post(latch::countDown);
+        try {
+            latch.await(5, TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    private void scheduleReboot(RebootScheduler scheduler, RebootRequest request) throws Exception {
+        scheduler.scheduleReboot(request);
+        waitForBackground();
+    }
+
+    private void scheduleReboot(RebootRequest request) throws Exception {
+        scheduleReboot(mRebootScheduler, request);
+    }
+
+    private void cancelReboot(RebootClientId clientId) throws Exception {
+        mRebootScheduler.cancelReboot(clientId);
+        waitForBackground();
     }
 
     private void mockCallerWithCurrentUid(String packageName) throws Exception {
@@ -416,5 +591,11 @@ public class RebootSchedulerTest {
         req.timestampSeconds = 1000L;
         req.delaySeconds = delaySeconds;
         return req;
+    }
+
+    private void waitForBackgroundThread(Handler handler) throws Exception {
+        CountDownLatch latch = new CountDownLatch(1);
+        handler.post(latch::countDown);
+        assertThat(latch.await(5, TimeUnit.SECONDS)).isTrue();
     }
 }

@@ -58,6 +58,7 @@ java_library {
     ],
     static_libs: [
         "libprotobuf-java-lite",
+        "modules-utils-backgroundthread",
         "modules-utils-handlerexecutor",
         "modules-utils-locallog",
         "modules-utils-preconditions",

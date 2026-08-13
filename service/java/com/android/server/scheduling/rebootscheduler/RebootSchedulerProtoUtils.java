@@ -17,16 +17,18 @@
 package com.android.server.scheduling.rebootscheduler;
 
 import android.annotation.NonNull;
+import android.annotation.RequiresFlag;
 import android.scheduling.RebootClientId;
 import android.scheduling.RebootRequest;
 import android.scheduling.RebootRequestConditions;
 import android.scheduling.RebootWindow;
 
+import com.android.scheduling.flags.Flags;
+
 import java.time.LocalTime;
 
-/**
- * Utility class for converting between AIDL/domain objects and Protobuf state representations.
- */
+/** Utility class for converting between AIDL/domain objects and Protobuf state representations. */
+@RequiresFlag(Flags.FLAG_ENABLE_REBOOT_SCHEDULER_IMPLEMENTATION)
 public final class RebootSchedulerProtoUtils {
 
     private RebootSchedulerProtoUtils() {}
@@ -37,54 +39,82 @@ public final class RebootSchedulerProtoUtils {
         LocalTime startTime = window.getStartTime();
         LocalTime endTime = window.getEndTime();
         return RebootWindowProto.newBuilder()
-                .setStartTime(LocalTimeProto.newBuilder()
-                        .setHour(startTime.getHour())
-                        .setMinute(startTime.getMinute()))
-                .setEndTime(LocalTimeProto.newBuilder()
-                        .setHour(endTime.getHour())
-                        .setMinute(endTime.getMinute()))
+                .setStartTime(
+                        LocalTimeProto.newBuilder()
+                                .setHour(startTime.getHour())
+                                .setMinute(startTime.getMinute()))
+                .setEndTime(
+                        LocalTimeProto.newBuilder()
+                                .setHour(endTime.getHour())
+                                .setMinute(endTime.getMinute()))
                 .build();
     }
 
     /** Converts a {@link RebootWindowProto} to {@link RebootWindow} domain object. */
     @NonNull
     public static RebootWindow toRebootWindow(@NonNull RebootWindowProto proto) {
-        LocalTime startTime = LocalTime.of(
-                proto.getStartTime().getHour(), proto.getStartTime().getMinute());
-        LocalTime endTime = LocalTime.of(
-                proto.getEndTime().getHour(), proto.getEndTime().getMinute());
+        LocalTime startTime =
+                LocalTime.of(proto.getStartTime().getHour(), proto.getStartTime().getMinute());
+        LocalTime endTime =
+                LocalTime.of(proto.getEndTime().getHour(), proto.getEndTime().getMinute());
         return new RebootWindow(startTime, endTime);
     }
 
-    /** Converts a {@link RebootRequest} domain object to {@link RebootRequestProto}. */
+    /**
+     * Converts a {@link RebootRequest} domain object to {@link RebootRequestProto}.
+     *
+     * @throws IllegalArgumentException if the request has an invalid mechanism, mode, or urgency.
+     */
     @NonNull
     public static RebootRequestProto toRebootRequestProto(@NonNull RebootRequest request) {
-        RebootClientIdProto.Builder clientBuilder = RebootClientIdProto.newBuilder()
-                .setUid(request.clientId.uid)
-                .setPackageName(request.clientId.packageName == null ? ""
-                        : request.clientId.packageName);
+        RebootClientIdProto.Builder clientBuilder =
+                RebootClientIdProto.newBuilder()
+                        .setUid(request.clientId.uid)
+                        .setPackageName(
+                                request.clientId.packageName == null
+                                        ? ""
+                                        : request.clientId.packageName);
         if (request.clientId.submoduleTag != null) {
             clientBuilder.setTag(request.clientId.submoduleTag);
         }
 
-        RebootRequestProto.Builder builder = RebootRequestProto.newBuilder()
-                .setClientId(clientBuilder)
-                .setTimestampSeconds(request.timestampSeconds)
-                .setDelaySeconds(request.delaySeconds)
-                .setRequiresPreRebootNotification(request.requiresPreRebootNotification)
-                .setMechanism(RebootRequestMechanismProto.forNumber(request.mechanism))
-                .setMode(RebootRequestModeProto.forNumber(request.mode))
-                .setUrgency(RebootRequestUrgencyProto.forNumber(request.urgency));
+        RebootRequestProto.Builder builder =
+                RebootRequestProto.newBuilder()
+                        .setClientId(clientBuilder)
+                        .setTimestampSeconds(request.timestampSeconds)
+                        .setDelaySeconds(request.delaySeconds)
+                        .setRequiresPreRebootNotification(request.requiresPreRebootNotification);
+        RebootRequestMechanismProto mechanismProto =
+                RebootRequestMechanismProto.forNumber(request.mechanism);
+        if (mechanismProto == null) {
+            throw new IllegalArgumentException("Invalid mechanism value: " + request.mechanism);
+        }
+        builder.setMechanism(mechanismProto);
+
+        RebootRequestModeProto modeProto = RebootRequestModeProto.forNumber(request.mode);
+        if (modeProto == null) {
+            throw new IllegalArgumentException("Invalid mode value: " + request.mode);
+        }
+        builder.setMode(modeProto);
+
+        RebootRequestUrgencyProto urgencyProto =
+                RebootRequestUrgencyProto.forNumber(request.urgency);
+        if (urgencyProto == null) {
+            throw new IllegalArgumentException("Invalid urgency value: " + request.urgency);
+        }
+        builder.setUrgency(urgencyProto);
 
         if (request.reason != null) {
             builder.setReason(request.reason);
         }
 
         if (request.conditions != null) {
-            builder.setConditions(RebootRequestConditionsProto.newBuilder()
-                    .setIsChargingRequired(request.conditions.isChargingRequired)
-                    .setMinimumSpaceBytes(request.conditions.minimumSpaceBytes)
-                    .setMinimumBatteryPercentage(request.conditions.minimumBatteryPercentage));
+            builder.setConditions(
+                    RebootRequestConditionsProto.newBuilder()
+                            .setIsChargingRequired(request.conditions.isChargingRequired)
+                            .setMinimumSpaceBytes(request.conditions.minimumSpaceBytes)
+                            .setMinimumBatteryPercentage(
+                                    request.conditions.minimumBatteryPercentage));
         }
 
         return builder.build();
