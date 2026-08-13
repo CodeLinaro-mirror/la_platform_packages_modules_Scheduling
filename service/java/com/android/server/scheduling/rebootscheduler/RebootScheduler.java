@@ -15,6 +15,7 @@
  */
 package com.android.server.scheduling.rebootscheduler;
 
+import android.annotation.NonNull;
 import android.annotation.Nullable;
 import android.annotation.RequiresFlag;
 import android.app.AlarmManager;
@@ -27,6 +28,7 @@ import android.content.pm.PackageManager;
 import android.os.Binder;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.OutcomeReceiver;
 import android.scheduling.AidlConverter;
 import android.scheduling.RebootClientId;
 import android.scheduling.RebootRequest;
@@ -54,7 +56,7 @@ import java.util.concurrent.atomic.AtomicReference;
  */
 @RequiresFlag(Flags.FLAG_ENABLE_REBOOT_SCHEDULER_IMPLEMENTATION)
 public class RebootScheduler implements RebootEvaluationCoordinator.Callback {
-    private static String TAG = "RebootScheduler";
+    private static final String TAG = "RebootScheduler";
 
     private static final int DEFAULT_REBOOT_WINDOW_START_HOUR = 2;
     private static final int DEFAULT_REBOOT_WINDOW_END_HOUR = 4;
@@ -68,7 +70,6 @@ public class RebootScheduler implements RebootEvaluationCoordinator.Callback {
     private final AlarmManager mAlarmManager;
     private final Handler mMainThreadHandler = new Handler(Looper.getMainLooper());
 
-    @GuardedBy("mRebootEvaluationSchedulingLock")
     private final RebootRequestTracker mRequestTracker;
 
     @GuardedBy("mRebootEvaluationSchedulingLock")
@@ -100,7 +101,6 @@ public class RebootScheduler implements RebootEvaluationCoordinator.Callback {
             Context context,
             RebootWindow defaultRebootWindow,
             RebootRequestTracker requestsTracker,
-            // TODO: Add an Injector class to avoid fixes like this for circular dependencies
             LskfPreparationMonitor lskfPreparationMonitor,
             @Nullable RebootEvaluationCoordinator rebootCoordinator) {
 
@@ -185,11 +185,25 @@ public class RebootScheduler implements RebootEvaluationCoordinator.Callback {
         Log.i(TAG, "Client " + request.clientId + " is requesting a reboot " + request);
         withCleanCallingIdentity(
                 () -> {
-                    synchronized (mRebootEvaluationSchedulingLock) {
-                        // TODO(b/509471115): Persist request tracker new state if needed
-                        mRequestTracker.addRequest(request);
-                        rescheduleNextRebootEvaluation();
-                    }
+                    mRequestTracker.addRequest(
+                            request,
+                            new OutcomeReceiver<Void, Exception>() {
+                                @Override
+                                public void onResult(Void result) {
+                                    synchronized (mRebootEvaluationSchedulingLock) {
+                                        rescheduleNextRebootEvaluation();
+                                    }
+                                }
+
+                                @Override
+                                public void onError(@NonNull Exception e) {
+                                    Log.e(
+                                            TAG,
+                                            "Failed to persist reboot request for client "
+                                                    + request.clientId,
+                                            e);
+                                }
+                            });
                 });
     }
 
@@ -207,11 +221,25 @@ public class RebootScheduler implements RebootEvaluationCoordinator.Callback {
         Log.i(TAG, "Client " + clientId + " is cancelling its request");
         withCleanCallingIdentity(
                 () -> {
-                    synchronized (mRebootEvaluationSchedulingLock) {
-                        // TODO(b/509471115): Persist request tracker new state if needed
-                        mRequestTracker.removeRequest(clientId);
-                        rescheduleNextRebootEvaluation();
-                    }
+                    mRequestTracker.removeRequest(
+                            clientId,
+                            new OutcomeReceiver<Void, Exception>() {
+                                @Override
+                                public void onResult(Void result) {
+                                    synchronized (mRebootEvaluationSchedulingLock) {
+                                        rescheduleNextRebootEvaluation();
+                                    }
+                                }
+
+                                @Override
+                                public void onError(@NonNull Exception e) {
+                                    Log.e(
+                                            TAG,
+                                            "Failed to persist cancel reboot request for client "
+                                                    + clientId,
+                                            e);
+                                }
+                            });
                 });
     }
 

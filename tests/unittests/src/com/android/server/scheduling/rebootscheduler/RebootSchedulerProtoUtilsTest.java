@@ -29,9 +29,7 @@ import org.junit.Test;
 
 import java.time.LocalTime;
 
-/**
- * Unit tests for {@link RebootSchedulerProtoUtils}.
- */
+/** Unit tests for {@link RebootSchedulerProtoUtils}. */
 @SmallTest
 public class RebootSchedulerProtoUtilsTest {
 
@@ -117,5 +115,18 @@ public class RebootSchedulerProtoUtilsTest {
         assertThat(actual.clientId.submoduleTag).isNull();
         assertThat(actual.reason).isNull();
         assertThat(actual.conditions).isNull();
+    }
+
+    @Test(expected = IllegalArgumentException.class)
+    public void testToRebootRequestProto_InvalidMechanism_ThrowsIllegalArgumentException() {
+        RebootClientId clientId = new RebootClientId();
+        clientId.uid = 1000;
+        clientId.packageName = "com.test";
+
+        RebootRequest request = new RebootRequest();
+        request.clientId = clientId;
+        request.mechanism = 999;
+
+        RebootSchedulerProtoUtils.toRebootRequestProto(request);
     }
 }

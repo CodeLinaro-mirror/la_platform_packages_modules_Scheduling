@@ -17,36 +17,60 @@ package com.android.server.scheduling.rebootscheduler;
 
 import static com.google.common.truth.Truth.assertThat;
 
+import android.os.Handler;
+import android.os.HandlerThread;
+import android.os.OutcomeReceiver;
 import android.scheduling.RebootClientId;
 import android.scheduling.RebootRequest;
 import android.scheduling.RebootRequestMode;
 import android.scheduling.RebootWindow;
+import android.util.AtomicFile;
 
+import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
 
+import java.io.File;
 import java.time.Instant;
 import java.time.LocalTime;
 import java.time.ZoneId;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 
 public class RebootRequestTrackerTest {
 
     private static final ZoneId UTC = ZoneId.of("UTC");
+    private static final long TIMEOUT_MS = 5000;
 
+    private HandlerThread mHandlerThread;
     private RebootRequestTracker mTracker;
 
     @Before
-    public void setUp() {
-        mTracker = new RebootRequestTracker();
+    public void setUp() throws Exception {
+        mHandlerThread = new HandlerThread("RebootRequestTrackerTest");
+        mHandlerThread.start();
+        File tempFile = File.createTempFile("tracker_test", ".pb");
+        tempFile.deleteOnExit();
+        mTracker =
+                new RebootRequestTracker(
+                        new AtomicFile(tempFile), new Handler(mHandlerThread.getLooper()));
+    }
+
+    @After
+    public void tearDown() {
+        if (mHandlerThread != null) {
+            mHandlerThread.quitSafely();
+        }
     }
 
     @Test
-    public void getAllRebootRequests_returnsAllRequests() {
+    public void getAllRebootRequests_returnsAllRequests() throws Exception {
         RebootRequest request1 = createImmediateRequest("com.pkg1");
         RebootRequest request2 = createWindowRequest("com.pkg2", 2000L, 0);
-        mTracker.addRequest(request1);
-        mTracker.addRequest(request2);
+        addRequest(request1);
+        addRequest(request2);
 
         List<RebootRequest> allRequests = mTracker.getAllRebootRequests();
 
@@ -54,12 +78,12 @@ public class RebootRequestTrackerTest {
     }
 
     @Test
-    public void addRequest_succeeds() {
+    public void addRequest_succeeds() throws Exception {
         RebootRequest request1 = createImmediateRequest("com.pkg1");
         RebootRequest request2 = createWindowRequest("com.pkg2", 2000L, 0);
 
-        mTracker.addRequest(request1);
-        mTracker.addRequest(request2);
+        addRequest(request1);
+        addRequest(request2);
 
         assertThat(mTracker.getClientRequest(createClientId("com.pkg1"))).isEqualTo(request1);
         assertThat(mTracker.getClientRequest(createClientId("com.pkg2"))).isEqualTo(request2);
@@ -67,29 +91,29 @@ public class RebootRequestTrackerTest {
     }
 
     @Test
-    public void addRequest_overridesExisting() {
+    public void addRequest_overridesExisting() throws Exception {
         RebootRequest request1 = createImmediateRequest("com.pkg1");
         RebootRequest request2 = createWindowRequest("com.pkg1", 3000L, 0);
 
-        mTracker.addRequest(request1);
-        mTracker.addRequest(request2);
+        addRequest(request1);
+        addRequest(request2);
 
         assertThat(mTracker.getClientRequest(createClientId("com.pkg1"))).isEqualTo(request2);
     }
 
     @Test
-    public void removeRequest_succeeds() {
+    public void removeRequest_succeeds() throws Exception {
         RebootRequest req1 = createImmediateRequest("com.pkg1");
-        mTracker.addRequest(req1);
+        addRequest(req1);
 
-        mTracker.removeRequest(createClientId("com.pkg1"));
+        removeRequest(createClientId("com.pkg1"));
 
         assertThat(mTracker.getClientRequest(createClientId("com.pkg1"))).isNull();
     }
 
     @Test
-    public void removeRequest_doesNotExist_doesNotCrash() {
-        mTracker.removeRequest(createClientId("com.unknown"));
+    public void removeRequest_doesNotExist_doesNotCrash() throws Exception {
+        removeRequest(createClientId("com.unknown"));
     }
 
     @Test
@@ -103,18 +127,18 @@ public class RebootRequestTrackerTest {
     }
 
     @Test
-    public void findEarliestRebootWindowGroup_onlyImmediateRequests_returnsNull() {
+    public void findEarliestRebootWindowGroup_onlyImmediateRequests_returnsNull() throws Exception {
         RebootWindow window = new RebootWindow(LocalTime.of(2, 0), LocalTime.of(4, 0));
         Instant minTime = Instant.ofEpochSecond(1000L);
 
-        mTracker.addRequest(createImmediateRequest("com.pkg1"));
+        addRequest(createImmediateRequest("com.pkg1"));
         RebootWindowGroup group = mTracker.findEarliestRebootWindowGroup(window, UTC, minTime);
 
         assertThat(group).isNull();
     }
 
     @Test
-    public void findEarliestRebootWindowGroup_withWindowRequests() {
+    public void findEarliestRebootWindowGroup_withWindowRequests() throws Exception {
         RebootWindow window = new RebootWindow(LocalTime.of(14, 0), LocalTime.of(16, 0));
         Instant minTime = Instant.parse("2026-04-14T10:00:00Z");
         RebootRequest request1 =
@@ -127,9 +151,9 @@ public class RebootRequestTrackerTest {
                 createWindowRequest(
                         "com.pkg3", Instant.parse("2026-04-15T11:00:00Z").getEpochSecond(), 0);
 
-        mTracker.addRequest(request1);
-        mTracker.addRequest(request2);
-        mTracker.addRequest(request3);
+        addRequest(request1);
+        addRequest(request2);
+        addRequest(request3);
         RebootWindowGroup group = mTracker.findEarliestRebootWindowGroup(window, UTC, minTime);
 
         assertThat(group).isNotNull();
@@ -141,14 +165,14 @@ public class RebootRequestTrackerTest {
     }
 
     @Test
-    public void findEarliestRebootWindowGroup_minTimePushesWindow() {
+    public void findEarliestRebootWindowGroup_minTimePushesWindow() throws Exception {
         RebootWindow window = new RebootWindow(LocalTime.of(14, 0), LocalTime.of(16, 0));
         Instant minTime = Instant.parse("2026-04-14T17:00:00Z");
         RebootRequest request1 =
                 createWindowRequest(
                         "com.pkg1", Instant.parse("2026-04-14T11:00:00Z").getEpochSecond(), 0);
 
-        mTracker.addRequest(request1);
+        addRequest(request1);
         RebootWindowGroup group = mTracker.findEarliestRebootWindowGroup(window, UTC, minTime);
 
         assertThat(group).isNotNull();
@@ -160,7 +184,7 @@ public class RebootRequestTrackerTest {
     }
 
     @Test
-    public void findEarliestRebootWindowGroup_splitsGroups() {
+    public void findEarliestRebootWindowGroup_splitsGroups() throws Exception {
         RebootWindow window = new RebootWindow(LocalTime.of(14, 0), LocalTime.of(16, 0));
         Instant minTime = Instant.parse("2026-04-14T10:00:00Z");
         RebootRequest request1 =
@@ -170,8 +194,8 @@ public class RebootRequestTrackerTest {
                 createWindowRequest(
                         "com.pkg2", Instant.parse("2026-04-15T15:00:00Z").getEpochSecond(), 0);
 
-        mTracker.addRequest(request1);
-        mTracker.addRequest(request2);
+        addRequest(request1);
+        addRequest(request2);
         RebootWindowGroup group1 = mTracker.findEarliestRebootWindowGroup(window, UTC, minTime);
 
         assertThat(group1).isNotNull();
@@ -179,13 +203,59 @@ public class RebootRequestTrackerTest {
         assertThat(group1.getTimeInterval().getStartTime())
                 .isEqualTo(Instant.parse("2026-04-14T14:00:00Z"));
 
-        mTracker.removeRequest(request1.clientId);
+        removeRequest(request1.clientId);
         RebootWindowGroup group2 = mTracker.findEarliestRebootWindowGroup(window, UTC, minTime);
 
         assertThat(group2).isNotNull();
         assertThat(group2.getRequests()).containsExactly(request2);
         assertThat(group2.getTimeInterval().getStartTime())
                 .isEqualTo(Instant.parse("2026-04-15T14:00:00Z"));
+    }
+
+    private void addRequest(RebootRequest request) throws Exception {
+        CountDownLatch latch = new CountDownLatch(1);
+        AtomicReference<Exception> errorRef = new AtomicReference<>();
+        mTracker.addRequest(
+                request,
+                new OutcomeReceiver<Void, Exception>() {
+                    @Override
+                    public void onResult(Void result) {
+                        latch.countDown();
+                    }
+
+                    @Override
+                    public void onError(Exception e) {
+                        errorRef.set(e);
+                        latch.countDown();
+                    }
+                });
+        assertThat(latch.await(TIMEOUT_MS, TimeUnit.MILLISECONDS)).isTrue();
+        if (errorRef.get() != null) {
+            throw errorRef.get();
+        }
+    }
+
+    private void removeRequest(RebootClientId clientId) throws Exception {
+        CountDownLatch latch = new CountDownLatch(1);
+        AtomicReference<Exception> errorRef = new AtomicReference<>();
+        mTracker.removeRequest(
+                clientId,
+                new OutcomeReceiver<Void, Exception>() {
+                    @Override
+                    public void onResult(Void result) {
+                        latch.countDown();
+                    }
+
+                    @Override
+                    public void onError(Exception e) {
+                        errorRef.set(e);
+                        latch.countDown();
+                    }
+                });
+        assertThat(latch.await(TIMEOUT_MS, TimeUnit.MILLISECONDS)).isTrue();
+        if (errorRef.get() != null) {
+            throw errorRef.get();
+        }
     }
 
     private static RebootClientId createClientId(String packageName) {
