@@ -102,6 +102,102 @@ public class RebootRequestTrackerTest {
     }
 
     @Test
+    public void addRequest_invalidMechanism_callsOnError() {
+        RebootRequest request = createImmediateRequest("com.pkg1");
+        request.mechanism = 999;
+
+        AtomicReference<Exception> errorRef = new AtomicReference<>();
+        CountDownLatch latch = new CountDownLatch(1);
+        mTracker.addRequest(
+                request,
+                new OutcomeReceiver<Void, Exception>() {
+                    @Override
+                    public void onResult(Void result) {
+                        latch.countDown();
+                    }
+
+                    @Override
+                    public void onError(Exception e) {
+                        errorRef.set(e);
+                        latch.countDown();
+                    }
+                });
+
+        try {
+            assertThat(latch.await(TIMEOUT_MS, TimeUnit.MILLISECONDS)).isTrue();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+
+        assertThat(errorRef.get()).isInstanceOf(IllegalArgumentException.class);
+        assertThat(mTracker.getAllRebootRequests()).isEmpty();
+    }
+
+    @Test
+    public void addRequest_invalidMode_callsOnError() {
+        RebootRequest request = createImmediateRequest("com.pkg1");
+        request.mode = 999;
+
+        AtomicReference<Exception> errorRef = new AtomicReference<>();
+        CountDownLatch latch = new CountDownLatch(1);
+        mTracker.addRequest(
+                request,
+                new OutcomeReceiver<Void, Exception>() {
+                    @Override
+                    public void onResult(Void result) {
+                        latch.countDown();
+                    }
+
+                    @Override
+                    public void onError(Exception e) {
+                        errorRef.set(e);
+                        latch.countDown();
+                    }
+                });
+
+        try {
+            assertThat(latch.await(TIMEOUT_MS, TimeUnit.MILLISECONDS)).isTrue();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+
+        assertThat(errorRef.get()).isInstanceOf(IllegalArgumentException.class);
+        assertThat(mTracker.getAllRebootRequests()).isEmpty();
+    }
+
+    @Test
+    public void addRequest_invalidUrgency_callsOnError() {
+        RebootRequest request = createImmediateRequest("com.pkg1");
+        request.urgency = 999;
+
+        AtomicReference<Exception> errorRef = new AtomicReference<>();
+        CountDownLatch latch = new CountDownLatch(1);
+        mTracker.addRequest(
+                request,
+                new OutcomeReceiver<Void, Exception>() {
+                    @Override
+                    public void onResult(Void result) {
+                        latch.countDown();
+                    }
+
+                    @Override
+                    public void onError(Exception e) {
+                        errorRef.set(e);
+                        latch.countDown();
+                    }
+                });
+
+        try {
+            assertThat(latch.await(TIMEOUT_MS, TimeUnit.MILLISECONDS)).isTrue();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+
+        assertThat(errorRef.get()).isInstanceOf(IllegalArgumentException.class);
+        assertThat(mTracker.getAllRebootRequests()).isEmpty();
+    }
+
+    @Test
     public void removeRequest_succeeds() throws Exception {
         RebootRequest req1 = createImmediateRequest("com.pkg1");
         addRequest(req1);
