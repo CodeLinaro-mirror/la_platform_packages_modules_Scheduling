@@ -172,6 +172,19 @@ public class RebootScheduler implements RebootEvaluationCoordinator.Callback {
     }
 
     /**
+     * Retrieves the active reboot request for a specific client.
+     *
+     * @param clientId the identifier of the client whose request should be retrieved
+     * @return the {@link RebootRequest} associated with the client, or null if none exists
+     */
+    public @Nullable RebootRequest getScheduledReboot(RebootClientId clientId) {
+        enforcePermissionsForRebootScheduling();
+        enforcePackageValidity(clientId.packageName);
+
+        return getScheduledRebootInternal(clientId);
+    }
+
+    /**
      * Schedules a new reboot request or overrides an existing one for the same client.
      *
      * <p><b>Warning:</b> This method does not check caller permissions or package validity and is
@@ -241,6 +254,24 @@ public class RebootScheduler implements RebootEvaluationCoordinator.Callback {
                                 }
                             });
                 });
+    }
+
+    /**
+     * Retrieves the active reboot request for a specific client.
+     *
+     * <p><b>Warning:</b> This method does not check caller permissions or package validity and is
+     * meant only for internal usage.
+     *
+     * @param clientId the identifier of the client whose request should be retrieved
+     * @return the {@link RebootRequest} associated with the client, or null if none exists
+     */
+    @Nullable
+    RebootRequest getScheduledRebootInternal(RebootClientId clientId) {
+        setupClientId(clientId);
+
+        synchronized (mRebootEvaluationSchedulingLock) {
+            return mRequestTracker.getClientRequest(clientId);
+        }
     }
 
     @GuardedBy("mRebootEvaluationSchedulingLock")

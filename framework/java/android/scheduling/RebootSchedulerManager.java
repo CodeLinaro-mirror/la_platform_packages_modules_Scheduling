@@ -25,7 +25,6 @@ import android.annotation.SystemApi;
 import android.annotation.SystemService;
 import android.content.Context;
 import android.os.RemoteException;
-import android.util.Log;
 
 import com.android.scheduling.flags.Flags;
 
@@ -173,8 +172,15 @@ public final class RebootSchedulerManager {
     @SystemApi
     @RequiresPermission(android.Manifest.permission.REBOOT)
     public RebootParams getScheduledReboot(@NonNull String tag) {
-        Log.w(TAG, "getScheduledReboot is not implemented");
-        return null;
+        try {
+            RebootRequest request = mService.getScheduledReboot(createClientId(tag));
+            if (request == null) {
+                return null;
+            }
+            return AidlConverter.toRebootParams(request);
+        } catch (RemoteException e) {
+            throw e.rethrowFromSystemServer();
+        }
     }
 
     @NonNull

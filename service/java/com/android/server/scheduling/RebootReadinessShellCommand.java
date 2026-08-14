@@ -92,6 +92,14 @@ class RebootReadinessShellCommand extends BasicShellCommandHandler {
                 if (mRebootSchedulerCommands != null) {
                     return mRebootSchedulerCommands.runCancelReboot();
                 }
+            case "get-unified-reboot-window":
+                if (mRebootSchedulerCommands != null) {
+                    return mRebootSchedulerCommands.runGetUnifiedRebootWindow();
+                }
+            case "set-unified-reboot-window":
+                if (mRebootSchedulerCommands != null) {
+                    return mRebootSchedulerCommands.runSetUnifiedRebootWindow();
+                }
             default:
                 return handleDefaultCommands(cmd);
         }
