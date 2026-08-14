@@ -409,6 +409,17 @@ public class RebootReadinessManagerService extends IRebootReadinessManager.Stub 
         mRebootScheduler.cancelReboot(clientId);
     }
 
+    @Override
+    @RequiresFlag(Flags.FLAG_ENABLE_REBOOT_SCHEDULER_IMPLEMENTATION)
+    public RebootRequest getScheduledReboot(RebootClientId clientId) {
+        if (mRebootScheduler == null) {
+            Log.w(TAG, "Reboot scheduler feature is disabled.");
+            return null;
+        }
+
+        return mRebootScheduler.getScheduledReboot(clientId);
+    }
+
     @RequiresFlag(Flags.FLAG_ENABLE_REBOOT_SCHEDULER_IMPLEMENTATION)
     public RebootScheduler getRebootScheduler() {
         return mRebootScheduler;

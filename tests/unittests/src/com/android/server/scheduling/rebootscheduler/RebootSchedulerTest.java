@@ -461,6 +461,71 @@ public class RebootSchedulerTest {
     }
 
     @Test
+    public void getScheduledReboot_uidMismatch_throwsSecurityException() throws Exception {
+        RebootClientId clientId = createClientId("com.pkg");
+        int callingUid = Binder.getCallingUid();
+        ExtendedMockito.doReturn(callingUid + 1)
+                .when(mMockPackageManager)
+                .getPackageUid(eq("com.pkg"), anyInt());
+
+        assertThrows(SecurityException.class, () -> mRebootScheduler.getScheduledReboot(clientId));
+    }
+
+    @Test
+    public void getScheduledReboot_packageNotFound_throwsSecurityException() throws Exception {
+        RebootClientId clientId = createClientId("com.pkg");
+        ExtendedMockito.doThrow(new PackageManager.NameNotFoundException())
+                .when(mMockPackageManager)
+                .getPackageUid(eq("com.pkg"), anyInt());
+
+        assertThrows(SecurityException.class, () -> mRebootScheduler.getScheduledReboot(clientId));
+    }
+
+    @Test
+    public void getScheduledReboot_permissionDenied_throwsSecurityException() throws Exception {
+        ExtendedMockito.doReturn(android.content.pm.PackageManager.PERMISSION_DENIED)
+                .when(mContext)
+                .checkCallingOrSelfPermission(android.Manifest.permission.REBOOT);
+
+        RebootClientId clientId = createClientId("com.pkg");
+        assertThrows(SecurityException.class, () -> mRebootScheduler.getScheduledReboot(clientId));
+    }
+
+    @Test
+    public void getScheduledReboot_returnsScheduledRequest() throws Exception {
+        RebootRequest request = createWindowRequest("com.pkg", 0);
+        mockCallerWithCurrentUid("com.pkg");
+
+        mRebootScheduler.scheduleReboot(request);
+        RebootRequest scheduledRequest = mRebootScheduler.getScheduledReboot(request.clientId);
+
+        assertThat(scheduledRequest).isEqualTo(request);
+    }
+
+    @Test
+    public void getScheduledReboot_noScheduledRequest_returnsNull() throws Exception {
+        RebootClientId clientId = createClientId("com.pkg");
+        mockCallerWithCurrentUid("com.pkg");
+
+        RebootRequest scheduledRequest = mRebootScheduler.getScheduledReboot(clientId);
+
+        assertThat(scheduledRequest).isNull();
+    }
+
+    @Test
+    public void getScheduledReboot_otherClientScheduled_returnsNullForCurrent() throws Exception {
+        RebootRequest request1 = createWindowRequest("com.pkg1", 0);
+        RebootClientId clientId2 = createClientId("com.pkg2");
+        mockCallerWithCurrentUid("com.pkg1");
+        mockCallerWithCurrentUid("com.pkg2");
+
+        mRebootScheduler.scheduleReboot(request1);
+        RebootRequest scheduledRequest = mRebootScheduler.getScheduledReboot(clientId2);
+
+        assertThat(scheduledRequest).isNull();
+    }
+
+    @Test
     public void testScheduleReboot_SavesStateToDisk() throws Exception {
         File filesDir = InstrumentationRegistry.getInstrumentation().getContext().getFilesDir();
         filesDir.mkdirs();
