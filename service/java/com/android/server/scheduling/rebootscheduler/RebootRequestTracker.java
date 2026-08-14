@@ -114,17 +114,17 @@ class RebootRequestTracker {
             @NonNull RebootRequest request, @NonNull OutcomeReceiver<Void, Exception> receiver) {
         mBackgroundHandler.post(
                 () -> {
-                    RebootSchedulerStateProto stateProto;
-                    synchronized (mLock) {
-                        stateProto = buildStateProtoWithAddedRequest(request);
-                    }
                     try {
+                        RebootSchedulerStateProto stateProto;
+                        synchronized (mLock) {
+                            stateProto = buildStateProtoWithAddedRequest(request);
+                        }
                         persistStateSync(stateProto);
                         synchronized (mLock) {
                             addRequestInternal(request);
                         }
                         receiver.onResult(null);
-                    } catch (IOException e) {
+                    } catch (Exception e) {
                         Log.e(
                                 TAG,
                                 "Failed to persist reboot request for client " + request.clientId,
@@ -144,25 +144,25 @@ class RebootRequestTracker {
             @NonNull RebootClientId clientId, @NonNull OutcomeReceiver<Void, Exception> receiver) {
         mBackgroundHandler.post(
                 () -> {
-                    boolean requestExists;
-                    RebootSchedulerStateProto stateProto;
-                    synchronized (mLock) {
-                        requestExists = mClientRequests.containsKey(clientId);
-                    }
-                    if (!requestExists) {
-                        receiver.onResult(null);
-                        return;
-                    }
-                    synchronized (mLock) {
-                        stateProto = buildStateProtoWithRemovedRequest(clientId);
-                    }
                     try {
+                        boolean requestExists;
+                        RebootSchedulerStateProto stateProto;
+                        synchronized (mLock) {
+                            requestExists = mClientRequests.containsKey(clientId);
+                        }
+                        if (!requestExists) {
+                            receiver.onResult(null);
+                            return;
+                        }
+                        synchronized (mLock) {
+                            stateProto = buildStateProtoWithRemovedRequest(clientId);
+                        }
                         persistStateSync(stateProto);
                         synchronized (mLock) {
                             removeRequestInternal(clientId);
                         }
                         receiver.onResult(null);
-                    } catch (IOException e) {
+                    } catch (Exception e) {
                         Log.e(
                                 TAG,
                                 "Failed to persist reboot request removal for client " + clientId,
@@ -244,27 +244,26 @@ class RebootRequestTracker {
 
         for (RebootRequest request : mImmediateRequests) {
             if (!request.clientId.equals(newRequest.clientId)) {
-                // TODO(b/543775831): Refine error handling for persistence layer
                 stateBuilder.addImmediateRequests(
                         RebootSchedulerProtoUtils.toRebootRequestProto(request));
             }
         }
         for (RebootRequest request : mWindowRequests) {
             if (!request.clientId.equals(newRequest.clientId)) {
-                // TODO(b/543775831): Refine error handling for persistence layer
                 stateBuilder.addWindowRequests(
                         RebootSchedulerProtoUtils.toRebootRequestProto(request));
             }
         }
 
-        if (newRequest.mode == RebootRequestMode.IMMEDIATE_WHEN_READY) {
-            // TODO(b/543775831): Refine error handling for persistence layer
-            stateBuilder.addImmediateRequests(
-                    RebootSchedulerProtoUtils.toRebootRequestProto(newRequest));
-        } else if (newRequest.mode == RebootRequestMode.WITHIN_WINDOW) {
-            // TODO(b/543775831): Refine error handling for persistence layer
-            stateBuilder.addWindowRequests(
-                    RebootSchedulerProtoUtils.toRebootRequestProto(newRequest));
+        RebootRequestProto newRequestProto =
+                RebootSchedulerProtoUtils.toRebootRequestProto(newRequest);
+        switch (newRequest.mode) {
+            case RebootRequestMode.IMMEDIATE_WHEN_READY ->
+                    stateBuilder.addImmediateRequests(newRequestProto);
+            case RebootRequestMode.WITHIN_WINDOW -> stateBuilder.addWindowRequests(newRequestProto);
+            default ->
+                    throw new IllegalArgumentException(
+                            "Unsupported reboot request mode: " + newRequest.mode);
         }
 
         return stateBuilder.build();
@@ -277,14 +276,12 @@ class RebootRequestTracker {
 
         for (RebootRequest request : mImmediateRequests) {
             if (!request.clientId.equals(clientId)) {
-                // TODO(b/543775831): Refine error handling for persistence layer
                 stateBuilder.addImmediateRequests(
                         RebootSchedulerProtoUtils.toRebootRequestProto(request));
             }
         }
         for (RebootRequest request : mWindowRequests) {
             if (!request.clientId.equals(clientId)) {
-                // TODO(b/543775831): Refine error handling for persistence layer
                 stateBuilder.addWindowRequests(
                         RebootSchedulerProtoUtils.toRebootRequestProto(request));
             }
@@ -312,11 +309,10 @@ class RebootRequestTracker {
     private void addRequestInternal(@NonNull RebootRequest request) {
         removeRequestInternal(request.clientId);
 
-        int mode = request.mode;
-        if (mode == RebootRequestMode.IMMEDIATE_WHEN_READY) {
-            mImmediateRequests.add(request);
-        } else if (mode == RebootRequestMode.WITHIN_WINDOW) {
-            mWindowRequests.add(request);
+        switch (request.mode) {
+            case RebootRequestMode.IMMEDIATE_WHEN_READY -> mImmediateRequests.add(request);
+            case RebootRequestMode.WITHIN_WINDOW -> mWindowRequests.add(request);
+            default -> Log.w(TAG, "Attempted to add request with unknown mode: " + request.mode);
         }
         mClientRequests.put(request.clientId, request);
     }
@@ -328,11 +324,10 @@ class RebootRequestTracker {
             return false;
         }
 
-        int mode = request.mode;
-        if (mode == RebootRequestMode.IMMEDIATE_WHEN_READY) {
-            mImmediateRequests.remove(request);
-        } else if (mode == RebootRequestMode.WITHIN_WINDOW) {
-            mWindowRequests.remove(request);
+        switch (request.mode) {
+            case RebootRequestMode.IMMEDIATE_WHEN_READY -> mImmediateRequests.remove(request);
+            case RebootRequestMode.WITHIN_WINDOW -> mWindowRequests.remove(request);
+            default -> {}
         }
         mClientRequests.remove(clientId);
         return true;
