@@ -42,4 +42,5 @@ interface IRebootReadinessManager {
     void cancelReboot(in RebootClientId clientId);
     UnifiedRebootWindow getUnifiedRebootWindow();
     void setUnifiedRebootWindow(in UnifiedRebootWindow window);
+    RebootRequest getScheduledReboot(in RebootClientId clientId);
 }
