@@ -22,6 +22,7 @@ import android.scheduling.RebootRequestConditions;
 import android.scheduling.RebootRequestMechanism;
 import android.scheduling.RebootRequestMode;
 import android.scheduling.RebootRequestUrgency;
+import android.scheduling.UnifiedRebootWindow;
 
 import com.android.modules.utils.BasicShellCommandHandler;
 import com.android.scheduling.flags.Flags;
@@ -248,6 +249,95 @@ public final class RebootSchedulerShellCommands {
     }
 
     /**
+     * Executes the {@code get-unified-reboot-window} shell command.
+     *
+     * <p>Retrieves the current unified reboot window from the {@link RebootScheduler} and prints
+     * its details to standard output.
+     *
+     * @return 0 if the command executed successfully, or -1 if an error occurred
+     */
+    public int runGetUnifiedRebootWindow() {
+        try {
+            UnifiedRebootWindow window = mRebootScheduler.getUnifiedRebootWindow();
+            PrintWriter out = getOutPrintWriter();
+            out.println("Unified Reboot Window:");
+            out.println("  Start Minute of Day: " + window.startTimeMinutesOfDay);
+            out.println("  End Minute of Day: " + window.endTimeMinutesOfDay);
+
+            long startHour = window.startTimeMinutesOfDay / 60;
+            long startMinute = window.startTimeMinutesOfDay % 60;
+            long endHour = window.endTimeMinutesOfDay / 60;
+            long endMinute = window.endTimeMinutesOfDay % 60;
+
+            out.printf(
+                    "  Formatted: %02d:%02d - %02d:%02d\n",
+                    startHour, startMinute, endHour, endMinute);
+        } catch (Exception e) {
+            getErrPrintWriter()
+                    .println("Command[get-unified-reboot-window]: Error: " + e.getMessage());
+            return -1;
+        }
+        return 0;
+    }
+
+    /**
+     * Executes the {@code set-unified-reboot-window} shell command.
+     *
+     * <p>Parses the command-line arguments to construct a {@link UnifiedRebootWindow} and delegates
+     * updating to the {@link RebootScheduler}. Prints a confirmation message to standard output on
+     * success.
+     *
+     * @return 0 if the command executed successfully, or -1 if an error occurred
+     */
+    public int runSetUnifiedRebootWindow() {
+        String argument;
+        Integer startMinute = null;
+        Integer endMinute = null;
+        try {
+            while ((argument = getNextArg()) != null) {
+                switch (argument) {
+                    case "--start-minute" -> {
+                        startMinute = Integer.parseInt(getNextArgRequired());
+                    }
+                    case "--end-minute" -> {
+                        endMinute = Integer.parseInt(getNextArgRequired());
+                    }
+                    default -> {
+                        throw new Exception("Unknown argument: " + argument);
+                    }
+                }
+            }
+
+            if (startMinute == null || endMinute == null) {
+                throw new Exception("Both --start-minute and --end-minute must be specified");
+            }
+
+            if (startMinute < 0 || startMinute >= 1440) {
+                throw new Exception(
+                        "Invalid start minute: " + startMinute + ". Must be in [0, 1439]");
+            }
+
+            if (endMinute < 0 || endMinute >= 1440) {
+                throw new Exception("Invalid end minute: " + endMinute + ". Must be in [0, 1439]");
+            }
+
+            UnifiedRebootWindow window = new UnifiedRebootWindow();
+            window.startTimeMinutesOfDay = startMinute;
+            window.endTimeMinutesOfDay = endMinute;
+
+            mRebootScheduler.setUnifiedRebootWindow(window);
+
+            PrintWriter out = getOutPrintWriter();
+            out.println("Unified Reboot Window successfully updated.");
+        } catch (Exception e) {
+            getErrPrintWriter()
+                    .println("Command[set-unified-reboot-window]: Error: " + e.getMessage());
+            return -1;
+        }
+        return 0;
+    }
+
+    /**
      * Prints the help text for the reboot scheduler commands.
      *
      * @param pw the {@link PrintWriter} to print the help text to
@@ -272,6 +362,13 @@ public final class RebootSchedulerShellCommands {
                         + " <PERCENTAGE>]");
         pw.println(indent + "cancel-reboot --client-package <PACKAGE> [--client-tag <TAG>]:");
         pw.println(indent + "    Cancels a previously scheduled reboot.");
+        pw.println(indent + "get-unified-reboot-window:");
+        pw.println(indent + "    Prints the current unified reboot window.");
+        pw.println(
+                indent
+                        + "set-unified-reboot-window --start-minute <MINUTE> --end-minute"
+                        + " <MINUTE>:");
+        pw.println(indent + "    Sets the unified reboot window (minutes since midnight).");
     }
 
     private String getNextArg() {
