@@ -172,33 +172,7 @@ public final class RebootSchedulerShellCommands {
 
             PrintWriter out = getOutPrintWriter();
             out.println("Reboot request successfully scheduled with the following parameters:");
-            out.println("  Client Package: " + request.clientId.packageName);
-            out.println("  Client Tag: " + request.clientId.submoduleTag);
-            out.println("  Reason: " + request.reason);
-            out.println("  Delay Seconds: " + request.delaySeconds);
-            out.println(
-                    "  Requires Pre-reboot Notification: " + request.requiresPreRebootNotification);
-            out.println(
-                    "  Mechanism: "
-                            + (request.mechanism == RebootRequestMechanism.REGULAR_REBOOT
-                                    ? "regular"
-                                    : "ror"));
-            out.println(
-                    "  Mode: "
-                            + (request.mode == RebootRequestMode.IMMEDIATE_WHEN_READY
-                                    ? "immediate"
-                                    : "window"));
-            out.println(
-                    "  Urgency: "
-                            + (request.urgency == RebootRequestUrgency.CRITICAL
-                                    ? "critical"
-                                    : request.urgency == RebootRequestUrgency.SECURITY_SENSITIVE
-                                            ? "sensitive"
-                                            : "normal"));
-            out.println("  Is Charging Required: " + request.conditions.isChargingRequired);
-            out.println("  Minimum Space Bytes: " + request.conditions.minimumSpaceBytes);
-            out.println(
-                    "  Minimum Battery Percentage: " + request.conditions.minimumBatteryPercentage);
+            printRebootRequest(out, request);
         } catch (Exception e) {
             getErrPrintWriter().println("Command[schedule-reboot]: Error: " + e.getMessage());
             return -1;
@@ -338,6 +312,53 @@ public final class RebootSchedulerShellCommands {
     }
 
     /**
+     * Executes the {@code get-scheduled-reboot} shell command.
+     *
+     * <p>Parses the command-line arguments to construct a {@link RebootClientId} and delegates the
+     * retrieval to the {@link RebootScheduler}. Prints the scheduled request details to standard
+     * output on success, or a message indicating no reboot is scheduled.
+     *
+     * @return 0 if the command executed successfully, or -1 if an error occurred
+     */
+    public int runGetScheduledReboot() {
+        String argument;
+        RebootClientId clientId = new RebootClientId();
+        try {
+            while ((argument = getNextArg()) != null) {
+                switch (argument) {
+                    case "--client-package" -> {
+                        clientId.packageName = getNextArgRequired();
+                    }
+                    case "--client-tag" -> {
+                        clientId.submoduleTag = getNextArgRequired();
+                    }
+                    default -> {
+                        throw new Exception("Unknown argument: " + argument);
+                    }
+                }
+            }
+
+            if (clientId.packageName == null) {
+                throw new Exception("Client package name was not specified");
+            }
+
+            RebootRequest request = mRebootScheduler.getScheduledRebootInternal(clientId);
+
+            PrintWriter out = getOutPrintWriter();
+            if (request == null) {
+                out.println("No scheduled reboot found for client: " + clientId.packageName);
+            } else {
+                out.println("Scheduled reboot found with the following parameters:");
+                printRebootRequest(out, request);
+            }
+        } catch (Exception e) {
+            getErrPrintWriter().println("Command[get-scheduled-reboot]: Error: " + e.getMessage());
+            return -1;
+        }
+        return 0;
+    }
+
+    /**
      * Prints the help text for the reboot scheduler commands.
      *
      * @param pw the {@link PrintWriter} to print the help text to
@@ -369,6 +390,9 @@ public final class RebootSchedulerShellCommands {
                         + "set-unified-reboot-window --start-minute <MINUTE> --end-minute"
                         + " <MINUTE>:");
         pw.println(indent + "    Sets the unified reboot window (minutes since midnight).");
+        pw.println(
+                indent + "get-scheduled-reboot --client-package <PACKAGE> [--client-tag <TAG>]:");
+        pw.println(indent + "    Retrieves details of a previously scheduled reboot.");
     }
 
     private String getNextArg() {
@@ -385,5 +409,33 @@ public final class RebootSchedulerShellCommands {
 
     private PrintWriter getOutPrintWriter() {
         return mCommandHandler.getOutPrintWriter();
+    }
+
+    private void printRebootRequest(PrintWriter out, RebootRequest request) {
+        out.println("  Client Package: " + request.clientId.packageName);
+        out.println("  Client Tag: " + request.clientId.submoduleTag);
+        out.println("  Reason: " + request.reason);
+        out.println("  Delay Seconds: " + request.delaySeconds);
+        out.println("  Requires Pre-reboot Notification: " + request.requiresPreRebootNotification);
+        out.println(
+                "  Mechanism: "
+                        + (request.mechanism == RebootRequestMechanism.REGULAR_REBOOT
+                                ? "regular"
+                                : "ror"));
+        out.println(
+                "  Mode: "
+                        + (request.mode == RebootRequestMode.IMMEDIATE_WHEN_READY
+                                ? "immediate"
+                                : "window"));
+        out.println(
+                "  Urgency: "
+                        + (request.urgency == RebootRequestUrgency.CRITICAL
+                                ? "critical"
+                                : request.urgency == RebootRequestUrgency.SECURITY_SENSITIVE
+                                        ? "sensitive"
+                                        : "normal"));
+        out.println("  Is Charging Required: " + request.conditions.isChargingRequired);
+        out.println("  Minimum Space Bytes: " + request.conditions.minimumSpaceBytes);
+        out.println("  Minimum Battery Percentage: " + request.conditions.minimumBatteryPercentage);
     }
 }
