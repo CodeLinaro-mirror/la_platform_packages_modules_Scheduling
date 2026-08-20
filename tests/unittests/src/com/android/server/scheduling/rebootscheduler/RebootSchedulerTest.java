@@ -19,11 +19,13 @@ import static com.google.common.truth.Truth.assertThat;
 
 import static org.junit.Assert.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.atLeastOnce;
+import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.spy;
@@ -40,6 +42,7 @@ import android.os.Binder;
 import android.os.Handler;
 import android.os.HandlerThread;
 import android.os.RecoverySystem;
+import android.os.SystemProperties;
 import android.scheduling.RebootClientId;
 import android.scheduling.RebootRequest;
 import android.scheduling.RebootRequestMode;
@@ -84,6 +87,7 @@ public class RebootSchedulerTest {
         mSession =
                 ExtendedMockito.mockitoSession()
                         .mockStatic(RecoverySystem.class)
+                        .mockStatic(SystemProperties.class)
                         .strictness(Strictness.LENIENT)
                         .startMocking();
         mContext = spy(InstrumentationRegistry.getInstrumentation().getContext());
@@ -113,6 +117,9 @@ public class RebootSchedulerTest {
                         mRequestTracker,
                         mMockLskfMonitor,
                         mRebootCoordinator);
+        mRebootScheduler.onStart();
+        waitForBackground();
+        clearInvocations(mAlarmManager, mContext);
 
         ExtendedMockito.doNothing()
                 .when(() -> RecoverySystem.prepareForUnattendedUpdate(any(), anyString(), any()));
@@ -365,6 +372,8 @@ public class RebootSchedulerTest {
                         mRequestTracker,
                         mMockLskfMonitor,
                         mRebootCoordinator);
+        allDayScheduler.onStart();
+        waitForBackground();
         verify(mContext, atLeastOnce())
                 .registerReceiver(
                         receiverCaptor.capture(),
@@ -496,7 +505,7 @@ public class RebootSchedulerTest {
         RebootRequest request = createWindowRequest("com.pkg", 0);
         mockCallerWithCurrentUid("com.pkg");
 
-        mRebootScheduler.scheduleReboot(request);
+        scheduleReboot(request);
         RebootRequest scheduledRequest = mRebootScheduler.getScheduledReboot(request.clientId);
 
         assertThat(scheduledRequest).isEqualTo(request);
@@ -600,6 +609,160 @@ public class RebootSchedulerTest {
         } finally {
             stateFile.delete();
         }
+    }
+
+    @Test
+    public void testOnStart_softReboot_hydratesPersistedRequestsAndSchedulesAlarm()
+            throws Exception {
+        File testStateFile = File.createTempFile("scheduler_hydrate_test", ".pb");
+        testStateFile.deleteOnExit();
+        AtomicFile stateFile = new AtomicFile(testStateFile);
+        Handler bgHandler = BackgroundThread.getHandler();
+
+        RebootRequestTracker tracker1 = new RebootRequestTracker(stateFile, bgHandler);
+        RebootScheduler scheduler1 =
+                new RebootScheduler(
+                        mContext,
+                        new RebootWindow(
+                                java.time.LocalTime.of(2, 0), java.time.LocalTime.of(4, 0)),
+                        tracker1,
+                        mMockLskfMonitor,
+                        mRebootCoordinator);
+
+        mockCallerWithCurrentUid("com.pkg.window");
+        RebootRequest windowReq = createWindowRequest("com.pkg.window", 1000L);
+        scheduler1.scheduleReboot(windowReq);
+        waitForBackgroundThread(bgHandler);
+
+        AlarmManager freshAlarmManager = spy(mContext.getSystemService(AlarmManager.class));
+        ExtendedMockito.doReturn(freshAlarmManager)
+                .when(mContext)
+                .getSystemService(AlarmManager.class);
+
+        ExtendedMockito.doReturn(true)
+                .when(() -> SystemProperties.getBoolean(eq("sys.boot_completed"), anyBoolean()));
+
+        RebootRequestTracker tracker2 = new RebootRequestTracker(stateFile, bgHandler);
+        RebootScheduler scheduler2 =
+                new RebootScheduler(
+                        mContext,
+                        new RebootWindow(
+                                java.time.LocalTime.of(2, 0), java.time.LocalTime.of(4, 0)),
+                        tracker2,
+                        mMockLskfMonitor,
+                        mRebootCoordinator);
+        scheduler2.onStart();
+        waitForBackgroundThread(bgHandler);
+
+        assertThat(tracker2.getAllRebootRequests()).containsExactly(windowReq);
+        verify(freshAlarmManager, atLeastOnce())
+                .setExactAndAllowWhileIdle(
+                        eq(AlarmManager.RTC_WAKEUP), anyLong(), any(PendingIntent.class));
+        stateFile.delete();
+    }
+
+    @Test
+    public void testOnStart_persistedImmediateRequests_hydratedWithoutAlarm() throws Exception {
+        File testStateFile = File.createTempFile("scheduler_hydrate_imm_test", ".pb");
+        testStateFile.deleteOnExit();
+        AtomicFile stateFile = new AtomicFile(testStateFile);
+        Handler bgHandler = BackgroundThread.getHandler();
+
+        RebootRequestTracker tracker1 = new RebootRequestTracker(stateFile, bgHandler);
+        RebootScheduler scheduler1 =
+                new RebootScheduler(
+                        mContext,
+                        new RebootWindow(
+                                java.time.LocalTime.of(2, 0), java.time.LocalTime.of(4, 0)),
+                        tracker1,
+                        mMockLskfMonitor,
+                        mRebootCoordinator);
+
+        mockCallerWithCurrentUid("com.pkg.imm");
+        RebootRequest immReq = createImmediateRequest("com.pkg.imm");
+        scheduler1.scheduleReboot(immReq);
+        waitForBackgroundThread(bgHandler);
+
+        AlarmManager freshAlarmManager = spy(mContext.getSystemService(AlarmManager.class));
+        ExtendedMockito.doReturn(freshAlarmManager)
+                .when(mContext)
+                .getSystemService(AlarmManager.class);
+
+        ExtendedMockito.doReturn(true)
+                .when(() -> SystemProperties.getBoolean(eq("sys.boot_completed"), anyBoolean()));
+
+        RebootRequestTracker tracker2 = new RebootRequestTracker(stateFile, bgHandler);
+        RebootScheduler scheduler2 =
+                new RebootScheduler(
+                        mContext,
+                        new RebootWindow(
+                                java.time.LocalTime.of(2, 0), java.time.LocalTime.of(4, 0)),
+                        tracker2,
+                        mMockLskfMonitor,
+                        mRebootCoordinator);
+        scheduler2.onStart();
+        waitForBackgroundThread(bgHandler);
+
+        assertThat(tracker2.getAllRebootRequests()).containsExactly(immReq);
+        verify(freshAlarmManager, never())
+                .setExactAndAllowWhileIdle(
+                        eq(AlarmManager.RTC_WAKEUP), anyLong(), any(PendingIntent.class));
+        stateFile.delete();
+    }
+
+    @Test
+    public void testOnStart_coldBoot_truncatesRequestsAndDoesNotScheduleAlarm() throws Exception {
+        File testStateFile = File.createTempFile("scheduler_cold_boot_test", ".pb");
+        testStateFile.deleteOnExit();
+        AtomicFile stateFile = new AtomicFile(testStateFile);
+        Handler bgHandler = BackgroundThread.getHandler();
+
+        RebootRequestTracker tracker1 = new RebootRequestTracker(stateFile, bgHandler);
+        RebootScheduler scheduler1 =
+                new RebootScheduler(
+                        mContext,
+                        new RebootWindow(
+                                java.time.LocalTime.of(2, 0), java.time.LocalTime.of(4, 0)),
+                        tracker1,
+                        mMockLskfMonitor,
+                        mRebootCoordinator);
+
+        mockCallerWithCurrentUid("com.pkg.cold");
+        RebootRequest windowReq = createWindowRequest("com.pkg.cold", 1000L);
+        scheduler1.scheduleReboot(windowReq);
+        waitForBackgroundThread(bgHandler);
+
+        AlarmManager freshAlarmManager = spy(mContext.getSystemService(AlarmManager.class));
+        ExtendedMockito.doReturn(freshAlarmManager)
+                .when(mContext)
+                .getSystemService(AlarmManager.class);
+
+        ExtendedMockito.doReturn(false)
+                .when(() -> SystemProperties.getBoolean(eq("sys.boot_completed"), anyBoolean()));
+
+        RebootRequestTracker trackerColdBoot = new RebootRequestTracker(stateFile, bgHandler);
+        RebootScheduler schedulerColdBoot =
+                new RebootScheduler(
+                        mContext,
+                        new RebootWindow(
+                                java.time.LocalTime.of(2, 0), java.time.LocalTime.of(4, 0)),
+                        trackerColdBoot,
+                        mMockLskfMonitor,
+                        mRebootCoordinator);
+        schedulerColdBoot.onStart();
+        waitForBackgroundThread(bgHandler);
+
+        assertThat(trackerColdBoot.getAllRebootRequests()).isEmpty();
+        verify(freshAlarmManager, never())
+                .setExactAndAllowWhileIdle(
+                        eq(AlarmManager.RTC_WAKEUP), anyLong(), any(PendingIntent.class));
+
+        waitForBackgroundThread(bgHandler);
+        try (FileInputStream fis = stateFile.openRead()) {
+            RebootSchedulerStateProto stateProto = RebootSchedulerStateProto.parseFrom(fis);
+            assertThat(stateProto.getWindowRequestsCount()).isEqualTo(0);
+        }
+        stateFile.delete();
     }
 
     private void waitForBackground() {

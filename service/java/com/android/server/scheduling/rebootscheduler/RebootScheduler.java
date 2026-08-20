@@ -29,6 +29,7 @@ import android.os.Binder;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.OutcomeReceiver;
+import android.os.SystemProperties;
 import android.scheduling.AidlConverter;
 import android.scheduling.RebootClientId;
 import android.scheduling.RebootRequest;
@@ -118,8 +119,35 @@ public class RebootScheduler implements RebootEvaluationCoordinator.Callback {
         }
         mRequestTracker = requestsTracker;
         mLskfPreparationMonitor = lskfPreparationMonitor;
+    }
 
+    /**
+     * Initializes the reboot scheduler during system startup by loading requests from disk
+     * according to the boot lifecycle, registering receivers, and scheduling reboot evaluations.
+     */
+    public void onStart() {
         registerRebootEvaluationReceiver();
+
+        OutcomeReceiver<Void, Exception> receiver =
+                new OutcomeReceiver<Void, Exception>() {
+                    @Override
+                    public void onResult(Void result) {
+                        synchronized (mRebootEvaluationSchedulingLock) {
+                            rescheduleNextRebootEvaluation();
+                        }
+                    }
+
+                    @Override
+                    public void onError(@NonNull Exception e) {
+                        Log.e(TAG, "Failed to initialize reboot requests on start", e);
+                    }
+                };
+
+        if (isSoftReboot()) {
+            mRequestTracker.loadRequests(receiver);
+        } else {
+            mRequestTracker.clearRequests(receiver);
+        }
     }
 
     /**
@@ -463,5 +491,10 @@ public class RebootScheduler implements RebootEvaluationCoordinator.Callback {
 
     private static ZoneId getDeviceCurrentZoneId() {
         return ZoneId.systemDefault();
+    }
+
+    @VisibleForTesting
+    static boolean isSoftReboot() {
+        return SystemProperties.getBoolean("sys.boot_completed", false);
     }
 }

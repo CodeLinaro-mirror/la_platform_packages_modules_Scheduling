@@ -31,6 +31,7 @@ import org.junit.Before;
 import org.junit.Test;
 
 import java.io.File;
+import java.io.FileOutputStream;
 import java.time.Instant;
 import java.time.LocalTime;
 import java.time.ZoneId;
@@ -46,6 +47,7 @@ public class RebootRequestTrackerTest {
 
     private HandlerThread mHandlerThread;
     private RebootRequestTracker mTracker;
+    private AtomicFile mStateFile;
 
     @Before
     public void setUp() throws Exception {
@@ -53,9 +55,8 @@ public class RebootRequestTrackerTest {
         mHandlerThread.start();
         File tempFile = File.createTempFile("tracker_test", ".pb");
         tempFile.deleteOnExit();
-        mTracker =
-                new RebootRequestTracker(
-                        new AtomicFile(tempFile), new Handler(mHandlerThread.getLooper()));
+        mStateFile = new AtomicFile(tempFile);
+        mTracker = new RebootRequestTracker(mStateFile, new Handler(mHandlerThread.getLooper()));
     }
 
     @After
@@ -306,6 +307,162 @@ public class RebootRequestTrackerTest {
         assertThat(group2.getRequests()).containsExactly(request2);
         assertThat(group2.getTimeInterval().getStartTime())
                 .isEqualTo(Instant.parse("2026-04-15T14:00:00Z"));
+    }
+
+    @Test
+    public void loadRequests_hydratesImmediateAndWindowRequests() throws Exception {
+        RebootRequest immediateReq = createImmediateRequest("com.pkg1");
+        RebootRequest windowReq = createWindowRequest("com.pkg2", 5000L, 0);
+
+        addRequest(immediateReq);
+        addRequest(windowReq);
+
+        RebootRequestTracker newTracker =
+                new RebootRequestTracker(mStateFile, new Handler(mHandlerThread.getLooper()));
+        loadRequests(newTracker);
+
+        assertThat(newTracker.getAllRebootRequests()).containsExactly(immediateReq, windowReq);
+        assertThat(newTracker.getClientRequest(immediateReq.clientId)).isEqualTo(immediateReq);
+        assertThat(newTracker.getClientRequest(windowReq.clientId)).isEqualTo(windowReq);
+    }
+
+    @Test
+    public void loadRequests_nonExistentFile_startsEmpty() throws Exception {
+        File nonExistentFile =
+                new File(mStateFile.getBaseFile().getParentFile(), "non_existent.pb");
+        if (nonExistentFile.exists()) {
+            nonExistentFile.delete();
+        }
+
+        RebootRequestTracker tracker =
+                new RebootRequestTracker(
+                        new AtomicFile(nonExistentFile), new Handler(mHandlerThread.getLooper()));
+        loadRequests(tracker);
+
+        assertThat(tracker.getAllRebootRequests()).isEmpty();
+        assertThat(tracker.getClientRequest(createClientId("com.pkg1"))).isNull();
+    }
+
+    @Test
+    public void loadRequests_corruptedFile_handlesGracefullyAndStartsEmpty() throws Exception {
+        File corruptedFile = File.createTempFile("corrupted_state", ".pb");
+        corruptedFile.deleteOnExit();
+        try (FileOutputStream fos = new FileOutputStream(corruptedFile)) {
+            fos.write(new byte[] {1, 2, 3, 4, 5});
+        }
+
+        RebootRequestTracker tracker =
+                new RebootRequestTracker(
+                        new AtomicFile(corruptedFile), new Handler(mHandlerThread.getLooper()));
+        loadRequests(tracker);
+
+        assertThat(tracker.getAllRebootRequests()).isEmpty();
+    }
+
+    @Test
+    public void loadRequests_hydratedRequestsCanBeRemovedAndPersisted() throws Exception {
+        RebootRequest req1 = createImmediateRequest("com.pkg1");
+        RebootRequest req2 = createWindowRequest("com.pkg2", 5000L, 0);
+
+        addRequest(req1);
+        addRequest(req2);
+
+        RebootRequestTracker secondTracker =
+                new RebootRequestTracker(mStateFile, new Handler(mHandlerThread.getLooper()));
+        loadRequests(secondTracker);
+        assertThat(secondTracker.getAllRebootRequests()).hasSize(2);
+
+        CountDownLatch latch = new CountDownLatch(1);
+        secondTracker.removeRequest(
+                req1.clientId,
+                new OutcomeReceiver<Void, Exception>() {
+                    @Override
+                    public void onResult(Void result) {
+                        latch.countDown();
+                    }
+
+                    @Override
+                    public void onError(Exception e) {
+                        latch.countDown();
+                    }
+                });
+        assertThat(latch.await(TIMEOUT_MS, TimeUnit.MILLISECONDS)).isTrue();
+
+        RebootRequestTracker thirdTracker =
+                new RebootRequestTracker(mStateFile, new Handler(mHandlerThread.getLooper()));
+        loadRequests(thirdTracker);
+        assertThat(thirdTracker.getAllRebootRequests()).containsExactly(req2);
+        assertThat(thirdTracker.getClientRequest(req1.clientId)).isNull();
+    }
+
+    @Test
+    public void clearRequests_clearsInMemoryAndTruncatesPersistedRequests() throws Exception {
+        RebootRequest immediateReq = createImmediateRequest("com.pkg1");
+        RebootRequest windowReq = createWindowRequest("com.pkg2", 5000L, 0);
+
+        addRequest(immediateReq);
+        addRequest(windowReq);
+
+        RebootRequestTracker coldBootTracker =
+                new RebootRequestTracker(mStateFile, new Handler(mHandlerThread.getLooper()));
+        loadRequests(coldBootTracker);
+        assertThat(coldBootTracker.getAllRebootRequests()).hasSize(2);
+
+        clearRequests(coldBootTracker);
+
+        assertThat(coldBootTracker.getAllRebootRequests()).isEmpty();
+        assertThat(coldBootTracker.getClientRequest(immediateReq.clientId)).isNull();
+        assertThat(coldBootTracker.getClientRequest(windowReq.clientId)).isNull();
+
+        // Ensure state on disk was also truncated
+        RebootRequestTracker postColdBootTracker =
+                new RebootRequestTracker(mStateFile, new Handler(mHandlerThread.getLooper()));
+        loadRequests(postColdBootTracker);
+        assertThat(postColdBootTracker.getAllRebootRequests()).isEmpty();
+    }
+
+    private void loadRequests(RebootRequestTracker tracker) throws Exception {
+        CountDownLatch latch = new CountDownLatch(1);
+        AtomicReference<Exception> errorRef = new AtomicReference<>();
+        tracker.loadRequests(
+                new OutcomeReceiver<Void, Exception>() {
+                    @Override
+                    public void onResult(Void result) {
+                        latch.countDown();
+                    }
+
+                    @Override
+                    public void onError(Exception e) {
+                        errorRef.set(e);
+                        latch.countDown();
+                    }
+                });
+        assertThat(latch.await(TIMEOUT_MS, TimeUnit.MILLISECONDS)).isTrue();
+        if (errorRef.get() != null) {
+            throw errorRef.get();
+        }
+    }
+
+    private void clearRequests(RebootRequestTracker tracker) throws Exception {
+        CountDownLatch latch = new CountDownLatch(1);
+        AtomicReference<Exception> errorRef = new AtomicReference<>();
+        tracker.clearRequests(
+                new OutcomeReceiver<Void, Exception>() {
+                    @Override
+                    public void onResult(Void result) {
+                        latch.countDown();
+                    }
+
+                    @Override
+                    public void onError(Exception e) {
+                        errorRef.set(e);
+                        latch.countDown();
+                    }
+                });
+        assertThat(latch.await(TIMEOUT_MS, TimeUnit.MILLISECONDS)).isTrue();
+        if (errorRef.get() != null) {
+            throw errorRef.get();
+        }
     }
 
     private void addRequest(RebootRequest request) throws Exception {

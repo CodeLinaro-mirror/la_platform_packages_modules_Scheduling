@@ -53,7 +53,6 @@ import android.scheduling.RebootReadinessManager;
 import android.util.ArraySet;
 import android.util.Log;
 import android.util.SparseArray;
-import android.annotation.RequiresFlag;
 import com.android.scheduling.flags.Flags;
 
 import com.android.internal.annotations.GuardedBy;
@@ -271,6 +270,10 @@ public class RebootReadinessManagerService extends IRebootReadinessManager.Stub 
             RebootReadinessManagerService rebootReadinessManagerService =
                     new RebootReadinessManagerService(getContext());
             publishBinderService(Context.REBOOT_READINESS_SERVICE, rebootReadinessManagerService);
+            if (Flags.enableRebootSchedulerImplementation()
+                    && rebootReadinessManagerService.getRebootScheduler() != null) {
+                rebootReadinessManagerService.getRebootScheduler().onStart();
+            }
         }
     }
 
