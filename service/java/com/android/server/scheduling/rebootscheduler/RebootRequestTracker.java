@@ -35,6 +35,7 @@ import com.android.scheduling.flags.Flags;
 import com.android.server.scheduling.rebootscheduler.RebootWindowGroup.UtcTimeInterval;
 
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.time.Instant;
@@ -89,6 +90,91 @@ class RebootRequestTracker {
     public RebootRequestTracker(@NonNull AtomicFile stateFile, @NonNull Handler backgroundHandler) {
         mStateFile = stateFile;
         mBackgroundHandler = backgroundHandler;
+    }
+
+    /**
+     * Loads persisted reboot requests from disk into memory asynchronously on a background thread.
+     *
+     * <p><b>Note:</b> This method is meant to be used only on service initialisation.
+     *
+     * @param receiver receiver to be notified on load outcome
+     */
+    void loadRequests(@NonNull OutcomeReceiver<Void, Exception> receiver) {
+        mBackgroundHandler.post(
+                () -> {
+                    try {
+                        if (mStateFile.getBaseFile().exists()) {
+                            try (FileInputStream fis = mStateFile.openRead()) {
+                                RebootSchedulerStateProto stateProto =
+                                        RebootSchedulerStateProto.parseFrom(fis);
+                                synchronized (mLock) {
+                                    for (RebootRequestProto proto :
+                                            stateProto.getImmediateRequestsList()) {
+                                        try {
+                                            RebootRequest request =
+                                                    RebootSchedulerProtoUtils.toRebootRequest(
+                                                            proto);
+                                            addRequestInternal(request);
+                                        } catch (IllegalArgumentException e) {
+                                            Log.e(
+                                                    TAG,
+                                                    "Failed to parse immediate reboot request from"
+                                                            + " state file",
+                                                    e);
+                                        }
+                                    }
+                                    for (RebootRequestProto proto :
+                                            stateProto.getWindowRequestsList()) {
+                                        try {
+                                            RebootRequest request =
+                                                    RebootSchedulerProtoUtils.toRebootRequest(
+                                                            proto);
+                                            addRequestInternal(request);
+                                        } catch (IllegalArgumentException e) {
+                                            Log.e(
+                                                    TAG,
+                                                    "Failed to parse window reboot request from"
+                                                            + " state file",
+                                                    e);
+                                        }
+                                    }
+                                }
+                            } catch (IOException e) {
+                                Log.e(TAG, "Failed to read reboot scheduler state from file", e);
+                            }
+                        }
+                        receiver.onResult(null);
+                    } catch (Exception e) {
+                        Log.e(TAG, "Unexpected error loading reboot scheduler state", e);
+                        receiver.onError(e);
+                    }
+                });
+    }
+
+    /**
+     * Clears all in-memory reboot requests and truncates persisted request queues on disk
+     * asynchronously on a background thread.
+     *
+     * <p><b>Note:</b> This method is meant to be used only on service initialisation.
+     *
+     * @param receiver receiver to be notified on clear outcome
+     */
+    void clearRequests(@NonNull OutcomeReceiver<Void, Exception> receiver) {
+        mBackgroundHandler.post(
+                () -> {
+                    try {
+                        persistStateSync(RebootSchedulerStateProto.getDefaultInstance());
+                        synchronized (mLock) {
+                            mImmediateRequests.clear();
+                            mWindowRequests.clear();
+                            mClientRequests.clear();
+                        }
+                        receiver.onResult(null);
+                    } catch (Exception e) {
+                        Log.e(TAG, "Failed to truncate reboot scheduler state on cold boot", e);
+                        receiver.onError(e);
+                    }
+                });
     }
 
     /**
