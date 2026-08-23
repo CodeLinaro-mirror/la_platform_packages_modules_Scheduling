@@ -129,4 +129,30 @@ public class RebootSchedulerProtoUtilsTest {
 
         RebootSchedulerProtoUtils.toRebootRequestProto(request);
     }
+
+    @Test(expected = IllegalArgumentException.class)
+    public void testToRebootRequestProto_InvalidMode_ThrowsIllegalArgumentException() {
+        RebootClientId clientId = new RebootClientId();
+        clientId.uid = 1000;
+        clientId.packageName = "com.test";
+
+        RebootRequest request = new RebootRequest();
+        request.clientId = clientId;
+        request.mode = 999;
+
+        RebootSchedulerProtoUtils.toRebootRequestProto(request);
+    }
+
+    @Test(expected = IllegalArgumentException.class)
+    public void testToRebootRequestProto_InvalidUrgency_ThrowsIllegalArgumentException() {
+        RebootClientId clientId = new RebootClientId();
+        clientId.uid = 1000;
+        clientId.packageName = "com.test";
+
+        RebootRequest request = new RebootRequest();
+        request.clientId = clientId;
+        request.urgency = 999;
+
+        RebootSchedulerProtoUtils.toRebootRequestProto(request);
+    }
 }

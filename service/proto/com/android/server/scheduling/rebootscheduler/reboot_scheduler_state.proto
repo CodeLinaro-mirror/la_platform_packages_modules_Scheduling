@@ -85,9 +85,6 @@ message RebootSchedulerStateProto {
     // The globally active unified reboot window
     optional RebootWindowProto unified_reboot_window = 1;
 
-    // Persisted immediate reboot requests queue
-    repeated RebootRequestProto immediate_requests = 2;
-
-    // Persisted windowed reboot requests queue
-    repeated RebootRequestProto window_requests = 3;
+    // Persisted reboot requests queue
+    repeated RebootRequestProto requests = 2;
 }
