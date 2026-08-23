@@ -97,10 +97,14 @@ public class RebootEvaluationCoordinatorTest {
 
         com.android.server.scheduling.rebootscheduler.condition.Engine mockEngine =
                 mock(com.android.server.scheduling.rebootscheduler.condition.Engine.class);
-        when(mockEngine.filterEligibleRequests(any())).thenAnswer(invocation -> {
-            java.util.List<RebootRequest> requests = invocation.getArgument(0);
-            return requests != null ? new java.util.HashSet<>(requests) : new java.util.HashSet<>();
-        });
+        when(mockEngine.filterEligibleRequests(any()))
+                .thenAnswer(
+                        invocation -> {
+                            java.util.List<RebootRequest> requests = invocation.getArgument(0);
+                            return requests != null
+                                    ? new java.util.HashSet<>(requests)
+                                    : new java.util.HashSet<>();
+                        });
         when(mMockInjector.getEngine()).thenReturn(mockEngine);
 
         mMockHandler = mock(Handler.class);
@@ -427,8 +431,7 @@ public class RebootEvaluationCoordinatorTest {
 
         com.android.server.scheduling.rebootscheduler.condition.Engine mockEngine =
                 mock(com.android.server.scheduling.rebootscheduler.condition.Engine.class);
-        when(mockEngine.filterEligibleRequests(any()))
-                .thenReturn(Collections.singleton(request1));
+        when(mockEngine.filterEligibleRequests(any())).thenReturn(Collections.singleton(request1));
         when(mMockInjector.getEngine()).thenReturn(mockEngine);
 
         PreparedRebootResult mockResult = mock(PreparedRebootResult.class);
@@ -451,8 +454,8 @@ public class RebootEvaluationCoordinatorTest {
         com.android.server.scheduling.rebootscheduler.condition.Engine engine =
                 mock(com.android.server.scheduling.rebootscheduler.condition.Engine.class);
         RebootEvaluationCoordinator.Injector injector =
-                new RebootEvaluationCoordinator.Injector(context, mMockLskfPreparationMonitor,
-                        engine);
+                new RebootEvaluationCoordinator.Injector(
+                        context, mMockLskfPreparationMonitor, engine);
 
         assertEquals(engine, injector.getEngine());
     }

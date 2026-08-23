@@ -56,7 +56,10 @@ public class RebootRequestTrackerTest {
         File tempFile = File.createTempFile("tracker_test", ".pb");
         tempFile.deleteOnExit();
         mStateFile = new AtomicFile(tempFile);
-        mTracker = new RebootRequestTracker(mStateFile, new Handler(mHandlerThread.getLooper()));
+        mTracker =
+                new RebootRequestTracker(
+                        new RebootSchedulerDataStore(mStateFile),
+                        new Handler(mHandlerThread.getLooper()));
     }
 
     @After
@@ -318,7 +321,9 @@ public class RebootRequestTrackerTest {
         addRequest(windowReq);
 
         RebootRequestTracker newTracker =
-                new RebootRequestTracker(mStateFile, new Handler(mHandlerThread.getLooper()));
+                new RebootRequestTracker(
+                        new RebootSchedulerDataStore(mStateFile),
+                        new Handler(mHandlerThread.getLooper()));
         loadRequests(newTracker);
 
         assertThat(newTracker.getAllRebootRequests()).containsExactly(immediateReq, windowReq);
@@ -336,7 +341,8 @@ public class RebootRequestTrackerTest {
 
         RebootRequestTracker tracker =
                 new RebootRequestTracker(
-                        new AtomicFile(nonExistentFile), new Handler(mHandlerThread.getLooper()));
+                        new RebootSchedulerDataStore(new AtomicFile(nonExistentFile)),
+                        new Handler(mHandlerThread.getLooper()));
         loadRequests(tracker);
 
         assertThat(tracker.getAllRebootRequests()).isEmpty();
@@ -353,7 +359,8 @@ public class RebootRequestTrackerTest {
 
         RebootRequestTracker tracker =
                 new RebootRequestTracker(
-                        new AtomicFile(corruptedFile), new Handler(mHandlerThread.getLooper()));
+                        new RebootSchedulerDataStore(new AtomicFile(corruptedFile)),
+                        new Handler(mHandlerThread.getLooper()));
         loadRequests(tracker);
 
         assertThat(tracker.getAllRebootRequests()).isEmpty();
@@ -368,7 +375,9 @@ public class RebootRequestTrackerTest {
         addRequest(req2);
 
         RebootRequestTracker secondTracker =
-                new RebootRequestTracker(mStateFile, new Handler(mHandlerThread.getLooper()));
+                new RebootRequestTracker(
+                        new RebootSchedulerDataStore(mStateFile),
+                        new Handler(mHandlerThread.getLooper()));
         loadRequests(secondTracker);
         assertThat(secondTracker.getAllRebootRequests()).hasSize(2);
 
@@ -389,7 +398,9 @@ public class RebootRequestTrackerTest {
         assertThat(latch.await(TIMEOUT_MS, TimeUnit.MILLISECONDS)).isTrue();
 
         RebootRequestTracker thirdTracker =
-                new RebootRequestTracker(mStateFile, new Handler(mHandlerThread.getLooper()));
+                new RebootRequestTracker(
+                        new RebootSchedulerDataStore(mStateFile),
+                        new Handler(mHandlerThread.getLooper()));
         loadRequests(thirdTracker);
         assertThat(thirdTracker.getAllRebootRequests()).containsExactly(req2);
         assertThat(thirdTracker.getClientRequest(req1.clientId)).isNull();
@@ -404,7 +415,9 @@ public class RebootRequestTrackerTest {
         addRequest(windowReq);
 
         RebootRequestTracker coldBootTracker =
-                new RebootRequestTracker(mStateFile, new Handler(mHandlerThread.getLooper()));
+                new RebootRequestTracker(
+                        new RebootSchedulerDataStore(mStateFile),
+                        new Handler(mHandlerThread.getLooper()));
         loadRequests(coldBootTracker);
         assertThat(coldBootTracker.getAllRebootRequests()).hasSize(2);
 
@@ -416,7 +429,9 @@ public class RebootRequestTrackerTest {
 
         // Ensure state on disk was also truncated
         RebootRequestTracker postColdBootTracker =
-                new RebootRequestTracker(mStateFile, new Handler(mHandlerThread.getLooper()));
+                new RebootRequestTracker(
+                        new RebootSchedulerDataStore(mStateFile),
+                        new Handler(mHandlerThread.getLooper()));
         loadRequests(postColdBootTracker);
         assertThat(postColdBootTracker.getAllRebootRequests()).isEmpty();
     }

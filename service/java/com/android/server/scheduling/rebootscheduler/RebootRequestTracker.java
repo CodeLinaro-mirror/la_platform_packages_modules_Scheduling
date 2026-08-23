@@ -18,14 +18,12 @@ package com.android.server.scheduling.rebootscheduler;
 import android.annotation.NonNull;
 import android.annotation.Nullable;
 import android.annotation.RequiresFlag;
-import android.content.ApexEnvironment;
 import android.os.Handler;
 import android.os.OutcomeReceiver;
 import android.scheduling.RebootClientId;
 import android.scheduling.RebootRequest;
 import android.scheduling.RebootRequestMode;
 import android.scheduling.RebootWindow;
-import android.util.AtomicFile;
 import android.util.Log;
 
 import com.android.internal.annotations.GuardedBy;
@@ -34,10 +32,6 @@ import com.android.modules.utils.BackgroundThread;
 import com.android.scheduling.flags.Flags;
 import com.android.server.scheduling.rebootscheduler.RebootWindowGroup.UtcTimeInterval;
 
-import java.io.File;
-import java.io.FileInputStream;
-import java.io.FileOutputStream;
-import java.io.IOException;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.util.ArrayList;
@@ -58,7 +52,6 @@ import java.util.TreeSet;
 @RequiresFlag(Flags.FLAG_ENABLE_REBOOT_SCHEDULER_IMPLEMENTATION)
 class RebootRequestTracker {
     private static final String TAG = "RebootScheduler";
-    private static final String STATE_FILE_NAME = "reboot_scheduler_state.pb";
 
     private final Object mLock = new Object();
 
@@ -73,22 +66,17 @@ class RebootRequestTracker {
     @GuardedBy("mLock")
     private final HashMap<RebootClientId, RebootRequest> mClientRequests = new HashMap<>();
 
-    @NonNull private final AtomicFile mStateFile;
+    @NonNull private final RebootSchedulerDataStore mDataStore;
     private final Handler mBackgroundHandler;
 
-    public RebootRequestTracker() {
-        this(
-                new AtomicFile(
-                        new File(
-                                ApexEnvironment.getApexEnvironment("com.android.scheduling")
-                                        .getDeviceProtectedDataDir(),
-                                STATE_FILE_NAME)),
-                BackgroundThread.getHandler());
+    public RebootRequestTracker(@NonNull RebootSchedulerDataStore dataStore) {
+        this(dataStore, BackgroundThread.getHandler());
     }
 
     @VisibleForTesting
-    public RebootRequestTracker(@NonNull AtomicFile stateFile, @NonNull Handler backgroundHandler) {
-        mStateFile = stateFile;
+    public RebootRequestTracker(
+            @NonNull RebootSchedulerDataStore dataStore, @NonNull Handler backgroundHandler) {
+        mDataStore = dataStore;
         mBackgroundHandler = backgroundHandler;
     }
 
@@ -103,44 +91,13 @@ class RebootRequestTracker {
         mBackgroundHandler.post(
                 () -> {
                     try {
-                        if (mStateFile.getBaseFile().exists()) {
-                            try (FileInputStream fis = mStateFile.openRead()) {
-                                RebootSchedulerStateProto stateProto =
-                                        RebootSchedulerStateProto.parseFrom(fis);
-                                synchronized (mLock) {
-                                    for (RebootRequestProto proto :
-                                            stateProto.getImmediateRequestsList()) {
-                                        try {
-                                            RebootRequest request =
-                                                    RebootSchedulerProtoUtils.toRebootRequest(
-                                                            proto);
-                                            addRequestInternal(request);
-                                        } catch (IllegalArgumentException e) {
-                                            Log.e(
-                                                    TAG,
-                                                    "Failed to parse immediate reboot request from"
-                                                            + " state file",
-                                                    e);
-                                        }
-                                    }
-                                    for (RebootRequestProto proto :
-                                            stateProto.getWindowRequestsList()) {
-                                        try {
-                                            RebootRequest request =
-                                                    RebootSchedulerProtoUtils.toRebootRequest(
-                                                            proto);
-                                            addRequestInternal(request);
-                                        } catch (IllegalArgumentException e) {
-                                            Log.e(
-                                                    TAG,
-                                                    "Failed to parse window reboot request from"
-                                                            + " state file",
-                                                    e);
-                                        }
-                                    }
-                                }
-                            } catch (IOException e) {
-                                Log.e(TAG, "Failed to read reboot scheduler state from file", e);
+                        List<RebootRequest> requests = mDataStore.readRebootRequestsSync();
+                        synchronized (mLock) {
+                            mImmediateRequests.clear();
+                            mWindowRequests.clear();
+                            mClientRequests.clear();
+                            for (RebootRequest request : requests) {
+                                addRequestInternal(request);
                             }
                         }
                         receiver.onResult(null);
@@ -163,7 +120,7 @@ class RebootRequestTracker {
         mBackgroundHandler.post(
                 () -> {
                     try {
-                        persistStateSync(RebootSchedulerStateProto.getDefaultInstance());
+                        mDataStore.clearRebootRequestsSync();
                         synchronized (mLock) {
                             mImmediateRequests.clear();
                             mWindowRequests.clear();
@@ -194,20 +151,30 @@ class RebootRequestTracker {
      * Adds a new reboot request asynchronously, persisting to disk first before updating state.
      *
      * @param request the {@link RebootRequest} to add
-     * @param receiver receiver to be notified on persistence outcome
+     * @param receiver to be notified on persistence outcome
      */
     void addRequest(
             @NonNull RebootRequest request, @NonNull OutcomeReceiver<Void, Exception> receiver) {
         mBackgroundHandler.post(
                 () -> {
                     try {
-                        RebootSchedulerStateProto stateProto;
+                        RebootRequest oldRequest;
+                        List<RebootRequest> requests;
                         synchronized (mLock) {
-                            stateProto = buildStateProtoWithAddedRequest(request);
-                        }
-                        persistStateSync(stateProto);
-                        synchronized (mLock) {
+                            oldRequest = mClientRequests.get(request.clientId);
                             addRequestInternal(request);
+                            requests = new ArrayList<>(mClientRequests.values());
+                        }
+                        try {
+                            mDataStore.updateRebootRequestsSync(requests);
+                        } catch (Exception e) {
+                            synchronized (mLock) {
+                                removeRequestInternal(request.clientId);
+                                if (oldRequest != null) {
+                                    addRequestInternal(oldRequest);
+                                }
+                            }
+                            throw e;
                         }
                         receiver.onResult(null);
                     } catch (Exception e) {
@@ -224,28 +191,37 @@ class RebootRequestTracker {
      * Removes the active reboot request for the given client asynchronously.
      *
      * @param clientId the ID of the client whose request should be removed
-     * @param receiver receiver to be notified on persistence outcome
+     * @param receiver to be notified on persistence outcome
      */
     void removeRequest(
             @NonNull RebootClientId clientId, @NonNull OutcomeReceiver<Void, Exception> receiver) {
         mBackgroundHandler.post(
                 () -> {
                     try {
-                        boolean requestExists;
-                        RebootSchedulerStateProto stateProto;
+                        boolean hasClientRequest;
                         synchronized (mLock) {
-                            requestExists = mClientRequests.containsKey(clientId);
+                            hasClientRequest = mClientRequests.containsKey(clientId);
                         }
-                        if (!requestExists) {
+                        if (!hasClientRequest) {
                             receiver.onResult(null);
                             return;
                         }
+                        RebootRequest oldRequest;
+                        List<RebootRequest> requests;
                         synchronized (mLock) {
-                            stateProto = buildStateProtoWithRemovedRequest(clientId);
-                        }
-                        persistStateSync(stateProto);
-                        synchronized (mLock) {
+                            oldRequest = mClientRequests.get(clientId);
                             removeRequestInternal(clientId);
+                            requests = new ArrayList<>(mClientRequests.values());
+                        }
+                        try {
+                            mDataStore.updateRebootRequestsSync(requests);
+                        } catch (Exception e) {
+                            synchronized (mLock) {
+                                if (oldRequest != null) {
+                                    addRequestInternal(oldRequest);
+                                }
+                            }
+                            throw e;
                         }
                         receiver.onResult(null);
                     } catch (Exception e) {
@@ -324,81 +300,15 @@ class RebootRequestTracker {
     }
 
     @GuardedBy("mLock")
-    private RebootSchedulerStateProto buildStateProtoWithAddedRequest(
-            @NonNull RebootRequest newRequest) {
-        RebootSchedulerStateProto.Builder stateBuilder = RebootSchedulerStateProto.newBuilder();
-
-        for (RebootRequest request : mImmediateRequests) {
-            if (!request.clientId.equals(newRequest.clientId)) {
-                stateBuilder.addImmediateRequests(
-                        RebootSchedulerProtoUtils.toRebootRequestProto(request));
-            }
-        }
-        for (RebootRequest request : mWindowRequests) {
-            if (!request.clientId.equals(newRequest.clientId)) {
-                stateBuilder.addWindowRequests(
-                        RebootSchedulerProtoUtils.toRebootRequestProto(request));
-            }
-        }
-
-        RebootRequestProto newRequestProto =
-                RebootSchedulerProtoUtils.toRebootRequestProto(newRequest);
-        switch (newRequest.mode) {
-            case RebootRequestMode.IMMEDIATE_WHEN_READY ->
-                    stateBuilder.addImmediateRequests(newRequestProto);
-            case RebootRequestMode.WITHIN_WINDOW -> stateBuilder.addWindowRequests(newRequestProto);
-            default ->
-                    throw new IllegalArgumentException(
-                            "Unsupported reboot request mode: " + newRequest.mode);
-        }
-
-        return stateBuilder.build();
-    }
-
-    @GuardedBy("mLock")
-    private RebootSchedulerStateProto buildStateProtoWithRemovedRequest(
-            @NonNull RebootClientId clientId) {
-        RebootSchedulerStateProto.Builder stateBuilder = RebootSchedulerStateProto.newBuilder();
-
-        for (RebootRequest request : mImmediateRequests) {
-            if (!request.clientId.equals(clientId)) {
-                stateBuilder.addImmediateRequests(
-                        RebootSchedulerProtoUtils.toRebootRequestProto(request));
-            }
-        }
-        for (RebootRequest request : mWindowRequests) {
-            if (!request.clientId.equals(clientId)) {
-                stateBuilder.addWindowRequests(
-                        RebootSchedulerProtoUtils.toRebootRequestProto(request));
-            }
-        }
-
-        return stateBuilder.build();
-    }
-
-    private void persistStateSync(RebootSchedulerStateProto stateProto) throws IOException {
-        File parent = mStateFile.getBaseFile().getParentFile();
-        if (parent != null && !parent.exists()) {
-            parent.mkdirs();
-        }
-        FileOutputStream fos = mStateFile.startWrite();
-        try {
-            stateProto.writeTo(fos);
-            mStateFile.finishWrite(fos);
-        } catch (IOException e) {
-            mStateFile.failWrite(fos);
-            throw e;
-        }
-    }
-
-    @GuardedBy("mLock")
     private void addRequestInternal(@NonNull RebootRequest request) {
         removeRequestInternal(request.clientId);
 
         switch (request.mode) {
             case RebootRequestMode.IMMEDIATE_WHEN_READY -> mImmediateRequests.add(request);
             case RebootRequestMode.WITHIN_WINDOW -> mWindowRequests.add(request);
-            default -> Log.w(TAG, "Attempted to add request with unknown mode: " + request.mode);
+            default ->
+                    throw new IllegalArgumentException(
+                            "Unsupported reboot request mode: " + request.mode);
         }
         mClientRequests.put(request.clientId, request);
     }

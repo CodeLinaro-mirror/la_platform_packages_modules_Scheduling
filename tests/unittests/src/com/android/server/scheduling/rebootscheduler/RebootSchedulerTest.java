@@ -78,6 +78,7 @@ public class RebootSchedulerTest {
     private HandlerThread mHandlerThread;
 
     private RebootScheduler mRebootScheduler;
+    private RebootSchedulerDataStore mDataStore;
     private RebootRequestTracker mRequestTracker;
     private RebootEvaluationCoordinator mRebootCoordinator;
     private LskfPreparationMonitor mMockLskfMonitor;
@@ -96,9 +97,9 @@ public class RebootSchedulerTest {
         mHandlerThread.start();
         File tempFile = File.createTempFile("scheduler_test", ".pb");
         tempFile.deleteOnExit();
+        mDataStore = new RebootSchedulerDataStore(new AtomicFile(tempFile));
         mRequestTracker =
-                new RebootRequestTracker(
-                        new AtomicFile(tempFile), new Handler(mHandlerThread.getLooper()));
+                new RebootRequestTracker(mDataStore, new Handler(mHandlerThread.getLooper()));
         mRebootCoordinator = ExtendedMockito.mock(RebootEvaluationCoordinator.class);
 
         mMockPackageManager = ExtendedMockito.mock(PackageManager.class);
@@ -267,6 +268,19 @@ public class RebootSchedulerTest {
         UnifiedRebootWindow updatedWindow = mRebootScheduler.getUnifiedRebootWindow();
         assertThat(updatedWindow.startTimeMinutesOfDay).isEqualTo(3 * 60);
         assertThat(updatedWindow.endTimeMinutesOfDay).isEqualTo(5 * 60);
+    }
+
+    @Test
+    public void testConstructor_withInjectedDataStore_instantiatesCleanly() {
+        RebootScheduler scheduler =
+                new RebootScheduler(
+                        mContext,
+                        new RebootWindow(
+                                java.time.LocalTime.of(2, 0), java.time.LocalTime.of(4, 0)),
+                        mDataStore,
+                        mMockLskfMonitor,
+                        mRebootCoordinator);
+        assertThat(scheduler.getUnifiedRebootWindow()).isNotNull();
     }
 
     @Test
@@ -541,7 +555,8 @@ public class RebootSchedulerTest {
         File testStateFile = new File(filesDir, "reboot_state_" + System.nanoTime() + ".pb");
         AtomicFile stateFile = new AtomicFile(testStateFile);
         Handler bgHandler = BackgroundThread.getHandler();
-        RebootRequestTracker requestTracker = new RebootRequestTracker(stateFile, bgHandler);
+        RebootSchedulerDataStore dataStore = new RebootSchedulerDataStore(stateFile);
+        RebootRequestTracker requestTracker = new RebootRequestTracker(dataStore, bgHandler);
         RebootScheduler scheduler =
                 new RebootScheduler(
                         mContext,
@@ -560,8 +575,8 @@ public class RebootSchedulerTest {
 
             try (FileInputStream fis = stateFile.openRead()) {
                 RebootSchedulerStateProto stateProto = RebootSchedulerStateProto.parseFrom(fis);
-                assertThat(stateProto.getImmediateRequestsCount()).isEqualTo(1);
-                assertThat(stateProto.getImmediateRequests(0).getClientId().getPackageName())
+                assertThat(stateProto.getRequestsCount()).isEqualTo(1);
+                assertThat(stateProto.getRequests(0).getClientId().getPackageName())
                         .isEqualTo("com.pkg");
             }
         } finally {
@@ -576,7 +591,8 @@ public class RebootSchedulerTest {
         File testStateFile = new File(filesDir, "reboot_state_" + System.nanoTime() + ".pb");
         AtomicFile stateFile = new AtomicFile(testStateFile);
         Handler bgHandler = BackgroundThread.getHandler();
-        RebootRequestTracker requestTracker = new RebootRequestTracker(stateFile, bgHandler);
+        RebootSchedulerDataStore dataStore = new RebootSchedulerDataStore(stateFile);
+        RebootRequestTracker requestTracker = new RebootRequestTracker(dataStore, bgHandler);
         RebootScheduler scheduler =
                 new RebootScheduler(
                         mContext,
@@ -595,7 +611,7 @@ public class RebootSchedulerTest {
 
             try (FileInputStream fis = stateFile.openRead()) {
                 RebootSchedulerStateProto stateProto = RebootSchedulerStateProto.parseFrom(fis);
-                assertThat(stateProto.getImmediateRequestsCount()).isEqualTo(1);
+                assertThat(stateProto.getRequestsCount()).isEqualTo(1);
             }
 
             scheduler.cancelReboot(request.clientId);
@@ -604,7 +620,7 @@ public class RebootSchedulerTest {
 
             try (FileInputStream fis = stateFile.openRead()) {
                 RebootSchedulerStateProto stateProto = RebootSchedulerStateProto.parseFrom(fis);
-                assertThat(stateProto.getImmediateRequestsCount()).isEqualTo(0);
+                assertThat(stateProto.getRequestsCount()).isEqualTo(0);
             }
         } finally {
             stateFile.delete();
@@ -619,7 +635,8 @@ public class RebootSchedulerTest {
         AtomicFile stateFile = new AtomicFile(testStateFile);
         Handler bgHandler = BackgroundThread.getHandler();
 
-        RebootRequestTracker tracker1 = new RebootRequestTracker(stateFile, bgHandler);
+        RebootSchedulerDataStore dataStore1 = new RebootSchedulerDataStore(stateFile);
+        RebootRequestTracker tracker1 = new RebootRequestTracker(dataStore1, bgHandler);
         RebootScheduler scheduler1 =
                 new RebootScheduler(
                         mContext,
@@ -642,7 +659,8 @@ public class RebootSchedulerTest {
         ExtendedMockito.doReturn(true)
                 .when(() -> SystemProperties.getBoolean(eq("sys.boot_completed"), anyBoolean()));
 
-        RebootRequestTracker tracker2 = new RebootRequestTracker(stateFile, bgHandler);
+        RebootSchedulerDataStore dataStore2 = new RebootSchedulerDataStore(stateFile);
+        RebootRequestTracker tracker2 = new RebootRequestTracker(dataStore2, bgHandler);
         RebootScheduler scheduler2 =
                 new RebootScheduler(
                         mContext,
@@ -668,7 +686,8 @@ public class RebootSchedulerTest {
         AtomicFile stateFile = new AtomicFile(testStateFile);
         Handler bgHandler = BackgroundThread.getHandler();
 
-        RebootRequestTracker tracker1 = new RebootRequestTracker(stateFile, bgHandler);
+        RebootSchedulerDataStore dataStore1 = new RebootSchedulerDataStore(stateFile);
+        RebootRequestTracker tracker1 = new RebootRequestTracker(dataStore1, bgHandler);
         RebootScheduler scheduler1 =
                 new RebootScheduler(
                         mContext,
@@ -691,7 +710,8 @@ public class RebootSchedulerTest {
         ExtendedMockito.doReturn(true)
                 .when(() -> SystemProperties.getBoolean(eq("sys.boot_completed"), anyBoolean()));
 
-        RebootRequestTracker tracker2 = new RebootRequestTracker(stateFile, bgHandler);
+        RebootSchedulerDataStore dataStore2 = new RebootSchedulerDataStore(stateFile);
+        RebootRequestTracker tracker2 = new RebootRequestTracker(dataStore2, bgHandler);
         RebootScheduler scheduler2 =
                 new RebootScheduler(
                         mContext,
@@ -717,7 +737,8 @@ public class RebootSchedulerTest {
         AtomicFile stateFile = new AtomicFile(testStateFile);
         Handler bgHandler = BackgroundThread.getHandler();
 
-        RebootRequestTracker tracker1 = new RebootRequestTracker(stateFile, bgHandler);
+        RebootSchedulerDataStore dataStore1 = new RebootSchedulerDataStore(stateFile);
+        RebootRequestTracker tracker1 = new RebootRequestTracker(dataStore1, bgHandler);
         RebootScheduler scheduler1 =
                 new RebootScheduler(
                         mContext,
@@ -740,7 +761,9 @@ public class RebootSchedulerTest {
         ExtendedMockito.doReturn(false)
                 .when(() -> SystemProperties.getBoolean(eq("sys.boot_completed"), anyBoolean()));
 
-        RebootRequestTracker trackerColdBoot = new RebootRequestTracker(stateFile, bgHandler);
+        RebootSchedulerDataStore dataStoreColdBoot = new RebootSchedulerDataStore(stateFile);
+        RebootRequestTracker trackerColdBoot =
+                new RebootRequestTracker(dataStoreColdBoot, bgHandler);
         RebootScheduler schedulerColdBoot =
                 new RebootScheduler(
                         mContext,
@@ -760,7 +783,7 @@ public class RebootSchedulerTest {
         waitForBackgroundThread(bgHandler);
         try (FileInputStream fis = stateFile.openRead()) {
             RebootSchedulerStateProto stateProto = RebootSchedulerStateProto.parseFrom(fis);
-            assertThat(stateProto.getWindowRequestsCount()).isEqualTo(0);
+            assertThat(stateProto.getRequestsCount()).isEqualTo(0);
         }
         stateFile.delete();
     }

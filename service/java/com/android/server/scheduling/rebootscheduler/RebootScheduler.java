@@ -92,9 +92,24 @@ public class RebootScheduler implements RebootEvaluationCoordinator.Callback {
                 new RebootWindow(
                         LocalTime.of(DEFAULT_REBOOT_WINDOW_START_HOUR, 0),
                         LocalTime.of(DEFAULT_REBOOT_WINDOW_END_HOUR, 0)),
-                new RebootRequestTracker(),
+                new RebootSchedulerDataStore(),
                 new LskfPreparationMonitor(context),
                 null);
+    }
+
+    @VisibleForTesting
+    RebootScheduler(
+            Context context,
+            RebootWindow defaultRebootWindow,
+            RebootSchedulerDataStore dataStore,
+            LskfPreparationMonitor lskfPreparationMonitor,
+            @Nullable RebootEvaluationCoordinator rebootCoordinator) {
+        this(
+                context,
+                defaultRebootWindow,
+                new RebootRequestTracker(dataStore),
+                lskfPreparationMonitor,
+                rebootCoordinator);
     }
 
     @VisibleForTesting
