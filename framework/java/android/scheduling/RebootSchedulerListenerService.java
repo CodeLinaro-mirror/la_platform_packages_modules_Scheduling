@@ -16,6 +16,7 @@
 package android.scheduling;
 
 import android.annotation.FlaggedApi;
+import android.annotation.Hide;
 import android.annotation.NonNull;
 import android.annotation.Nullable;
 import android.annotation.RequiresNoPermission;
@@ -24,6 +25,8 @@ import android.app.Service;
 import android.content.Intent;
 import android.os.IBinder;
 import android.os.OutcomeReceiver;
+import android.os.RemoteException;
+import android.util.Log;
 
 import com.android.scheduling.flags.Flags;
 
@@ -53,6 +56,11 @@ import com.android.scheduling.flags.Flags;
 @FlaggedApi(Flags.FLAG_ENABLE_REBOOT_SCHEDULER_IMPLEMENTATION)
 @SystemApi
 public abstract class RebootSchedulerListenerService extends Service {
+    private static final String TAG = "RebootScheduler";
+
+    @Hide
+    public static final String ACTION_BIND_REBOOT_SCHEDULER_LISTENER =
+            "android.scheduling.action.BIND_REBOOT_SCHEDULER_LISTENER";
 
     /** Exception used to indicate that the service failed to prepare for a scheduled reboot. */
     @SystemApi
@@ -73,13 +81,33 @@ public abstract class RebootSchedulerListenerService extends Service {
                 @Override
                 @RequiresNoPermission
                 public void onRebootPrepared(String tag, IPreparedRebootCallback binderCallback) {
-                    // TODO: Add implementation
+                    RebootSchedulerListenerService.this.onRebootPrepared(
+                            tag,
+                            new OutcomeReceiver<Void, PrepareRebootException>() {
+                                @Override
+                                public void onResult(Void result) {
+                                    try {
+                                        binderCallback.onSuccess();
+                                    } catch (RemoteException e) {
+                                        Log.e(TAG, "Failed to send success callback", e);
+                                    }
+                                }
+
+                                @Override
+                                public void onError(PrepareRebootException error) {
+                                    try {
+                                        binderCallback.onFailure(error.getMessage());
+                                    } catch (RemoteException e) {
+                                        Log.e(TAG, "Failed to send failure callback", e);
+                                    }
+                                }
+                            });
                 }
 
                 @Override
                 @RequiresNoPermission
                 public void onRebootCancelled(String tag) {
-                    // TODO: Add implementation
+                    RebootSchedulerListenerService.this.onRebootCancelled(tag);
                 }
             };
 

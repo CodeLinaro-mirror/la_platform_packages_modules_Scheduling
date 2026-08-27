@@ -29,6 +29,7 @@ import android.os.RemoteException;
 import android.scheduling.IPreparedRebootCallback;
 import android.scheduling.IRebootSchedulerListener;
 import android.scheduling.RebootClientId;
+import android.scheduling.RebootSchedulerListenerService;
 
 import com.android.scheduling.flags.Flags;
 
@@ -134,11 +135,9 @@ public final class RebootListenerCallsFactory {
         @Nullable
         protected final ComponentName getServiceComponentName() {
             PackageManager packageManager = mContext.getPackageManager();
-
-            // TODO: Replace the hardcoded action with
-            // RebootSchedulerBinderProvider.ACTION_BIND_REBOOT_SCHEDULER_LISTENER
-            // after ag/38912677 is integrated
-            Intent intent = new Intent("android.scheduling.action.BIND_REBOOT_SCHEDULER_LISTENER");
+            Intent intent =
+                    new Intent(
+                            RebootSchedulerListenerService.ACTION_BIND_REBOOT_SCHEDULER_LISTENER);
             intent.setPackage(mClientId.packageName);
 
             List<ResolveInfo> services = packageManager.queryIntentServices(intent, 0);

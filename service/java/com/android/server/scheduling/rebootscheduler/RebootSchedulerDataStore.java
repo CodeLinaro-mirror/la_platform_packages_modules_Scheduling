@@ -22,6 +22,7 @@ import android.annotation.RequiresFlag;
 import android.annotation.WorkerThread;
 import android.content.ApexEnvironment;
 import android.scheduling.RebootRequest;
+import android.scheduling.RebootWindow;
 import android.util.AtomicFile;
 import android.util.Log;
 
@@ -118,6 +119,45 @@ class RebootSchedulerDataStore {
             stateBuilder.setUnifiedRebootWindow(currentState.getUnifiedRebootWindow());
         }
         writeState(stateBuilder.build());
+    }
+
+    /**
+     * Synchronously reads the persisted unified reboot window from cache or disk and converts it to
+     * a domain {@link RebootWindow}.
+     *
+     * @return the persisted {@link RebootWindow}, or {@code null} if not configured or on failure.
+     */
+    @WorkerThread
+    @Nullable
+    public RebootWindow readUnifiedRebootWindowSync() {
+        RebootSchedulerStateProto state = readState();
+        if (!state.hasUnifiedRebootWindow()) {
+            return null;
+        }
+        try {
+            return RebootSchedulerProtoUtils.toRebootWindow(state.getUnifiedRebootWindow());
+        } catch (IllegalArgumentException e) {
+            Log.e(TAG, "Failed to parse unified reboot window from state file", e);
+            return null;
+        }
+    }
+
+    /**
+     * Synchronously updates the unified reboot window in persistent storage and memory cache while
+     * preserving all existing reboot requests.
+     *
+     * @param window the new unified reboot window to persist
+     * @throws IOException if writing to disk fails
+     */
+    @WorkerThread
+    public void updateUnifiedRebootWindowSync(@NonNull RebootWindow window) throws IOException {
+        RebootSchedulerStateProto currentState = readState();
+        RebootSchedulerStateProto updatedState =
+                currentState.toBuilder()
+                        .setUnifiedRebootWindow(
+                                RebootSchedulerProtoUtils.toRebootWindowProto(window))
+                        .build();
+        writeState(updatedState);
     }
 
     /**

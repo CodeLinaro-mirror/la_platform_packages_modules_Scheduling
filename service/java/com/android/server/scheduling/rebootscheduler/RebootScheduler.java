@@ -39,8 +39,10 @@ import android.util.Log;
 
 import com.android.internal.annotations.GuardedBy;
 import com.android.internal.annotations.VisibleForTesting;
+import com.android.modules.utils.BackgroundThread;
 import com.android.scheduling.flags.Flags;
 
+import java.io.IOException;
 import java.time.Instant;
 import java.time.LocalTime;
 import java.time.ZoneId;
@@ -71,7 +73,9 @@ public class RebootScheduler implements RebootEvaluationCoordinator.Callback {
     private final AlarmManager mAlarmManager;
     private final Handler mMainThreadHandler = new Handler(Looper.getMainLooper());
 
-    private final RebootRequestTracker mRequestTracker;
+    final RebootSchedulerDataStore mDataStore;
+    final RebootRequestTracker mRequestTracker;
+    private final Handler mBackgroundHandler;
 
     @GuardedBy("mRebootEvaluationSchedulingLock")
     private @Nullable Instant mEarliestRebootTime = null;
@@ -93,6 +97,7 @@ public class RebootScheduler implements RebootEvaluationCoordinator.Callback {
                         LocalTime.of(DEFAULT_REBOOT_WINDOW_START_HOUR, 0),
                         LocalTime.of(DEFAULT_REBOOT_WINDOW_END_HOUR, 0)),
                 new RebootSchedulerDataStore(),
+                BackgroundThread.getHandler(),
                 new LskfPreparationMonitor(context),
                 null);
     }
@@ -102,24 +107,9 @@ public class RebootScheduler implements RebootEvaluationCoordinator.Callback {
             Context context,
             RebootWindow defaultRebootWindow,
             RebootSchedulerDataStore dataStore,
+            Handler backgroundHandler,
             LskfPreparationMonitor lskfPreparationMonitor,
             @Nullable RebootEvaluationCoordinator rebootCoordinator) {
-        this(
-                context,
-                defaultRebootWindow,
-                new RebootRequestTracker(dataStore),
-                lskfPreparationMonitor,
-                rebootCoordinator);
-    }
-
-    @VisibleForTesting
-    RebootScheduler(
-            Context context,
-            RebootWindow defaultRebootWindow,
-            RebootRequestTracker requestsTracker,
-            LskfPreparationMonitor lskfPreparationMonitor,
-            @Nullable RebootEvaluationCoordinator rebootCoordinator) {
-
         mContext = context;
         mPackageManager = context.getPackageManager();
         mAlarmManager = context.getSystemService(AlarmManager.class);
@@ -132,7 +122,9 @@ public class RebootScheduler implements RebootEvaluationCoordinator.Callback {
         } else {
             mRebootCoordinator = rebootCoordinator;
         }
-        mRequestTracker = requestsTracker;
+        mDataStore = dataStore;
+        mBackgroundHandler = backgroundHandler;
+        mRequestTracker = new RebootRequestTracker(dataStore, backgroundHandler);
         mLskfPreparationMonitor = lskfPreparationMonitor;
     }
 
@@ -183,10 +175,21 @@ public class RebootScheduler implements RebootEvaluationCoordinator.Callback {
         Log.i(TAG, "Setting unified reboot window to " + window);
         withCleanCallingIdentity(
                 () -> {
-                    mRebootWindow.set(AidlConverter.toRebootWindow(window));
-                    synchronized (mRebootEvaluationSchedulingLock) {
-                        rescheduleNextRebootEvaluation();
-                    }
+                    RebootWindow rebootWindow = AidlConverter.toRebootWindow(window);
+                    mBackgroundHandler.post(
+                            () -> {
+                                mRebootWindow.set(rebootWindow);
+                                try {
+                                    mDataStore.updateUnifiedRebootWindowSync(rebootWindow);
+                                } catch (IOException e) {
+                                    // TODO(b/509471115): Add error handling callback or propagation
+                                    // for unified reboot window persistence.
+                                    Log.e(TAG, "Failed to persist unified reboot window", e);
+                                }
+                                synchronized (mRebootEvaluationSchedulingLock) {
+                                    rescheduleNextRebootEvaluation();
+                                }
+                            });
                 });
     }
 

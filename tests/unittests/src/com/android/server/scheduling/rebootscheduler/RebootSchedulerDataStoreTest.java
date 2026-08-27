@@ -21,6 +21,7 @@ import static com.google.common.truth.Truth.assertThat;
 import android.scheduling.RebootClientId;
 import android.scheduling.RebootRequest;
 import android.scheduling.RebootRequestMode;
+import android.scheduling.RebootWindow;
 import android.util.AtomicFile;
 
 import androidx.test.filters.SmallTest;
@@ -144,6 +145,7 @@ public class RebootSchedulerDataStoreTest {
         }
 
         RebootSchedulerDataStore dataStore = new RebootSchedulerDataStore(mStateFile);
+
         dataStore.clearRebootRequestsSync();
 
         List<RebootRequest> requests = dataStore.readRebootRequestsSync();
@@ -219,6 +221,7 @@ public class RebootSchedulerDataStoreTest {
 
         RebootSchedulerDataStore dataStore = new RebootSchedulerDataStore(mStateFile);
         RebootRequest request = createImmediateRequest("com.pkg.update");
+
         dataStore.updateRebootRequestsSync(List.of(request));
 
         try (FileInputStream fis = mStateFile.openRead()) {
@@ -227,6 +230,43 @@ public class RebootSchedulerDataStoreTest {
             assertThat(diskState.getUnifiedRebootWindow()).isEqualTo(windowProto);
             assertThat(diskState.getRequestsCount()).isEqualTo(1);
         }
+    }
+
+    @Test
+    public void readUnifiedRebootWindowSync_noWindowConfigured_returnsNull() throws Exception {
+        RebootWindow window = mDataStore.readUnifiedRebootWindowSync();
+
+        assertThat(window).isNull();
+    }
+
+    @Test
+    public void updateUnifiedRebootWindowSync_persistsAndRestoresWindow() throws Exception {
+        RebootWindow customWindow =
+                new RebootWindow(java.time.LocalTime.of(1, 15), java.time.LocalTime.of(3, 45));
+
+        mDataStore.updateUnifiedRebootWindowSync(customWindow);
+
+        RebootWindow restored = mDataStore.readUnifiedRebootWindowSync();
+        assertThat(restored).isNotNull();
+        assertThat(restored.getStartTime()).isEqualTo(customWindow.getStartTime());
+        assertThat(restored.getEndTime()).isEqualTo(customWindow.getEndTime());
+    }
+
+    @Test
+    public void updateUnifiedRebootWindowSync_preservesExistingRequests() throws Exception {
+        RebootRequest request = createImmediateRequest("com.pkg.req");
+        mDataStore.updateRebootRequestsSync(List.of(request));
+        RebootWindow customWindow =
+                new RebootWindow(java.time.LocalTime.of(4, 0), java.time.LocalTime.of(6, 0));
+
+        mDataStore.updateUnifiedRebootWindowSync(customWindow);
+
+        List<RebootRequest> requests = mDataStore.readRebootRequestsSync();
+        RebootWindow window = mDataStore.readUnifiedRebootWindowSync();
+        assertThat(requests).containsExactly(request);
+        assertThat(window).isNotNull();
+        assertThat(window.getStartTime()).isEqualTo(customWindow.getStartTime());
+        assertThat(window.getEndTime()).isEqualTo(customWindow.getEndTime());
     }
 
     private static RebootClientId createClientId(String packageName) {
