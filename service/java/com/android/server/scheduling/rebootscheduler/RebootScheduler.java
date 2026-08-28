@@ -42,7 +42,6 @@ import com.android.internal.annotations.VisibleForTesting;
 import com.android.modules.utils.BackgroundThread;
 import com.android.scheduling.flags.Flags;
 
-import java.io.IOException;
 import java.time.Instant;
 import java.time.LocalTime;
 import java.time.ZoneId;
@@ -175,19 +174,23 @@ public class RebootScheduler implements RebootEvaluationCoordinator.Callback {
         Log.i(TAG, "Setting unified reboot window to " + window);
         withCleanCallingIdentity(
                 () -> {
-                    RebootWindow rebootWindow = AidlConverter.toRebootWindow(window);
+                    RebootWindow rebootWindow;
+                    try {
+                        rebootWindow = AidlConverter.toRebootWindow(window);
+                    } catch (IllegalArgumentException e) {
+                        Log.e(TAG, "Failed to convert unified reboot window: " + window, e);
+                        return;
+                    }
                     mBackgroundHandler.post(
                             () -> {
-                                mRebootWindow.set(rebootWindow);
                                 try {
                                     mDataStore.updateUnifiedRebootWindowSync(rebootWindow);
-                                } catch (IOException e) {
-                                    // TODO(b/509471115): Add error handling callback or propagation
-                                    // for unified reboot window persistence.
+                                    mRebootWindow.set(rebootWindow);
+                                    synchronized (mRebootEvaluationSchedulingLock) {
+                                        rescheduleNextRebootEvaluation();
+                                    }
+                                } catch (Exception e) {
                                     Log.e(TAG, "Failed to persist unified reboot window", e);
-                                }
-                                synchronized (mRebootEvaluationSchedulingLock) {
-                                    rescheduleNextRebootEvaluation();
                                 }
                             });
                 });

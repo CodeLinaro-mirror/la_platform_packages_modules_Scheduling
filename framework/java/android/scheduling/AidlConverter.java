@@ -19,10 +19,11 @@ import android.annotation.Hide;
 import android.annotation.NonNull;
 import android.annotation.RequiresFlag;
 
+import com.android.scheduling.flags.Flags;
+
+import java.time.DateTimeException;
 import java.time.Duration;
 import java.time.LocalTime;
-
-import com.android.scheduling.flags.Flags;
 
 /**
  * Helper class for converting between POJOs and AIDL types.
@@ -44,12 +45,21 @@ public final class AidlConverter {
         return requestWindow;
     }
 
-    /** Converts a {@link UnifiedRebootWindow} AIDL type to a {@link RebootWindow} POJO. */
+    /**
+     * Converts a {@link UnifiedRebootWindow} AIDL type to a {@link RebootWindow} POJO.
+     *
+     * @throws IllegalArgumentException if the start or end time values are invalid.
+     */
     @NonNull
     public static RebootWindow toRebootWindow(@NonNull UnifiedRebootWindow window) {
-        return new RebootWindow(
-                LocalTime.ofSecondOfDay(window.startTimeMinutesOfDay * 60L),
-                LocalTime.ofSecondOfDay(window.endTimeMinutesOfDay * 60L));
+        try {
+            return new RebootWindow(
+                    LocalTime.ofSecondOfDay(window.startTimeMinutesOfDay * 60L),
+                    LocalTime.ofSecondOfDay(window.endTimeMinutesOfDay * 60L));
+        } catch (DateTimeException e) {
+            throw new IllegalArgumentException(
+                    "Invalid minutes of day for UnifiedRebootWindow: " + window, e);
+        }
     }
 
     /**

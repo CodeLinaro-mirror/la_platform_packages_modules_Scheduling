@@ -18,6 +18,8 @@ package com.android.server.scheduling.rebootscheduler;
 
 import static com.google.common.truth.Truth.assertThat;
 
+import static org.junit.Assert.assertThrows;
+
 import android.scheduling.RebootClientId;
 import android.scheduling.RebootRequest;
 import android.scheduling.RebootRequestConditions;
@@ -35,7 +37,6 @@ public class RebootSchedulerProtoUtilsTest {
 
     @Test
     public void testProtoConversion_IsLossless() {
-        // Arrange
         RebootClientId clientId = new RebootClientId();
         clientId.uid = 10100;
         clientId.packageName = "com.test.app";
@@ -57,11 +58,9 @@ public class RebootSchedulerProtoUtilsTest {
         expected.conditions = conditions;
         expected.urgency = 1;
 
-        // Act
         RebootRequestProto proto = RebootSchedulerProtoUtils.toRebootRequestProto(expected);
         RebootRequest actual = RebootSchedulerProtoUtils.toRebootRequest(proto);
 
-        // Assert
         assertThat(actual).isNotNull();
         assertThat(actual.clientId.uid).isEqualTo(expected.clientId.uid);
         assertThat(actual.clientId.packageName).isEqualTo(expected.clientId.packageName);
@@ -88,6 +87,7 @@ public class RebootSchedulerProtoUtilsTest {
     @Test
     public void testRebootWindowProto_IsLossless() {
         RebootWindow expected = new RebootWindow(LocalTime.of(2, 30), LocalTime.of(4, 45));
+
         RebootWindowProto proto = RebootSchedulerProtoUtils.toRebootWindowProto(expected);
         RebootWindow actual = RebootSchedulerProtoUtils.toRebootWindow(proto);
 
@@ -117,7 +117,7 @@ public class RebootSchedulerProtoUtilsTest {
         assertThat(actual.conditions).isNull();
     }
 
-    @Test(expected = IllegalArgumentException.class)
+    @Test
     public void testToRebootRequestProto_InvalidMechanism_ThrowsIllegalArgumentException() {
         RebootClientId clientId = new RebootClientId();
         clientId.uid = 1000;
@@ -127,10 +127,12 @@ public class RebootSchedulerProtoUtilsTest {
         request.clientId = clientId;
         request.mechanism = 999;
 
-        RebootSchedulerProtoUtils.toRebootRequestProto(request);
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> RebootSchedulerProtoUtils.toRebootRequestProto(request));
     }
 
-    @Test(expected = IllegalArgumentException.class)
+    @Test
     public void testToRebootRequestProto_InvalidMode_ThrowsIllegalArgumentException() {
         RebootClientId clientId = new RebootClientId();
         clientId.uid = 1000;
@@ -140,10 +142,12 @@ public class RebootSchedulerProtoUtilsTest {
         request.clientId = clientId;
         request.mode = 999;
 
-        RebootSchedulerProtoUtils.toRebootRequestProto(request);
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> RebootSchedulerProtoUtils.toRebootRequestProto(request));
     }
 
-    @Test(expected = IllegalArgumentException.class)
+    @Test
     public void testToRebootRequestProto_InvalidUrgency_ThrowsIllegalArgumentException() {
         RebootClientId clientId = new RebootClientId();
         clientId.uid = 1000;
@@ -153,6 +157,45 @@ public class RebootSchedulerProtoUtilsTest {
         request.clientId = clientId;
         request.urgency = 999;
 
-        RebootSchedulerProtoUtils.toRebootRequestProto(request);
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> RebootSchedulerProtoUtils.toRebootRequestProto(request));
+    }
+
+    @Test
+    public void testToRebootWindow_MissingStartTime_ThrowsIllegalArgumentException() {
+        RebootWindowProto proto =
+                RebootWindowProto.newBuilder()
+                        .setEndTime(LocalTimeProto.newBuilder().setHour(4).setMinute(0))
+                        .build();
+
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> RebootSchedulerProtoUtils.toRebootWindow(proto));
+    }
+
+    @Test
+    public void testToRebootWindow_MissingEndTime_ThrowsIllegalArgumentException() {
+        RebootWindowProto proto =
+                RebootWindowProto.newBuilder()
+                        .setStartTime(LocalTimeProto.newBuilder().setHour(2).setMinute(0))
+                        .build();
+
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> RebootSchedulerProtoUtils.toRebootWindow(proto));
+    }
+
+    @Test
+    public void testToRebootWindow_InvalidHour_ThrowsIllegalArgumentException() {
+        RebootWindowProto proto =
+                RebootWindowProto.newBuilder()
+                        .setStartTime(LocalTimeProto.newBuilder().setHour(25).setMinute(0))
+                        .setEndTime(LocalTimeProto.newBuilder().setHour(4).setMinute(0))
+                        .build();
+
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> RebootSchedulerProtoUtils.toRebootWindow(proto));
     }
 }

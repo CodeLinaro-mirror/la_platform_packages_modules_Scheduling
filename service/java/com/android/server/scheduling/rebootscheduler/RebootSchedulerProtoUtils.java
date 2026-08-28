@@ -25,6 +25,7 @@ import android.scheduling.RebootWindow;
 
 import com.android.scheduling.flags.Flags;
 
+import java.time.DateTimeException;
 import java.time.LocalTime;
 
 /** Utility class for converting between AIDL/domain objects and Protobuf state representations. */
@@ -50,14 +51,26 @@ public final class RebootSchedulerProtoUtils {
                 .build();
     }
 
-    /** Converts a {@link RebootWindowProto} to {@link RebootWindow} domain object. */
+    /**
+     * Converts a {@link RebootWindowProto} to {@link RebootWindow} domain object.
+     *
+     * @throws IllegalArgumentException if proto is missing start/end times, or has invalid time
+     *     values.
+     */
     @NonNull
     public static RebootWindow toRebootWindow(@NonNull RebootWindowProto proto) {
-        LocalTime startTime =
-                LocalTime.of(proto.getStartTime().getHour(), proto.getStartTime().getMinute());
-        LocalTime endTime =
-                LocalTime.of(proto.getEndTime().getHour(), proto.getEndTime().getMinute());
-        return new RebootWindow(startTime, endTime);
+        if (!proto.hasStartTime() || !proto.hasEndTime()) {
+            throw new IllegalArgumentException("RebootWindowProto must have start and end times");
+        }
+        try {
+            LocalTime startTime =
+                    LocalTime.of(proto.getStartTime().getHour(), proto.getStartTime().getMinute());
+            LocalTime endTime =
+                    LocalTime.of(proto.getEndTime().getHour(), proto.getEndTime().getMinute());
+            return new RebootWindow(startTime, endTime);
+        } catch (DateTimeException e) {
+            throw new IllegalArgumentException("Invalid start/end time in RebootWindowProto", e);
+        }
     }
 
     /**
