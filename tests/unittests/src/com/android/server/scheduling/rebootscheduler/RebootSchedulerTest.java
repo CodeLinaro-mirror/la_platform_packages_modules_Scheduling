@@ -26,6 +26,7 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.clearInvocations;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.spy;
@@ -43,6 +44,7 @@ import android.os.Handler;
 import android.os.HandlerThread;
 import android.os.RecoverySystem;
 import android.os.SystemProperties;
+import android.scheduling.AidlConverter;
 import android.scheduling.RebootClientId;
 import android.scheduling.RebootRequest;
 import android.scheduling.RebootRequestMode;
@@ -63,6 +65,7 @@ import org.mockito.InOrder;
 import org.mockito.quality.Strictness;
 
 import java.io.File;
+import java.io.IOException;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -296,8 +299,91 @@ public class RebootSchedulerTest {
                 .checkCallingOrSelfPermission(android.Manifest.permission.REBOOT);
 
         UnifiedRebootWindow window = new UnifiedRebootWindow();
+
         assertThrows(
                 SecurityException.class, () -> mRebootScheduler.setUnifiedRebootWindow(window));
+    }
+
+    @Test
+    public void setUnifiedRebootWindow_invalidMinutesOfDay_doesNotUpdateWindow() {
+        ExtendedMockito.doReturn(android.content.pm.PackageManager.PERMISSION_GRANTED)
+                .when(mContext)
+                .checkCallingOrSelfPermission(android.Manifest.permission.REBOOT);
+
+        UnifiedRebootWindow invalidWindow = new UnifiedRebootWindow();
+        invalidWindow.startTimeMinutesOfDay = 3000;
+        invalidWindow.endTimeMinutesOfDay = 60;
+
+        mRebootScheduler.setUnifiedRebootWindow(invalidWindow);
+        waitForBackground();
+
+        UnifiedRebootWindow currentWindow = mRebootScheduler.getUnifiedRebootWindow();
+        assertThat(currentWindow.startTimeMinutesOfDay).isEqualTo(2 * 60);
+        assertThat(currentWindow.endTimeMinutesOfDay).isEqualTo(4 * 60);
+    }
+
+    @Test
+    public void aidlConverter_toRebootWindow_invalidMinutesOfDay_throwsIllegalArgumentException() {
+        UnifiedRebootWindow invalidWindow = new UnifiedRebootWindow();
+        invalidWindow.startTimeMinutesOfDay = 3000;
+        invalidWindow.endTimeMinutesOfDay = 60;
+
+        assertThrows(
+                IllegalArgumentException.class, () -> AidlConverter.toRebootWindow(invalidWindow));
+    }
+
+    @Test
+    public void aidlConverter_toRebootWindow_validWindow_convertsSuccessfully() {
+        UnifiedRebootWindow aidlWindow = new UnifiedRebootWindow();
+        aidlWindow.startTimeMinutesOfDay = 3 * 60 + 30;
+        aidlWindow.endTimeMinutesOfDay = 5 * 60 + 45;
+
+        RebootWindow window = AidlConverter.toRebootWindow(aidlWindow);
+
+        assertThat(window).isNotNull();
+        assertThat(window.getStartTime()).isEqualTo(java.time.LocalTime.of(3, 30));
+        assertThat(window.getEndTime()).isEqualTo(java.time.LocalTime.of(5, 45));
+    }
+
+    @Test
+    public void testSetUnifiedRebootWindow_persistenceFailure_doesNotUpdateInMemoryWindow()
+            throws Exception {
+        ExtendedMockito.doReturn(android.content.pm.PackageManager.PERMISSION_GRANTED)
+                .when(mContext)
+                .checkCallingOrSelfPermission(android.Manifest.permission.REBOOT);
+
+        Handler bgHandler = new Handler(mHandlerThread.getLooper());
+        File testStateFile = File.createTempFile("fail_persist_test", ".pb");
+        testStateFile.deleteOnExit();
+        AtomicFile stateFile = new AtomicFile(testStateFile);
+
+        RebootSchedulerDataStore realDataStore = new RebootSchedulerDataStore(stateFile);
+        RebootSchedulerDataStore spyDataStore = spy(realDataStore);
+        doThrow(new IOException("Simulated disk write failure"))
+                .when(spyDataStore)
+                .updateUnifiedRebootWindowSync(any());
+
+        RebootWindow defaultWindow =
+                new RebootWindow(java.time.LocalTime.of(2, 0), java.time.LocalTime.of(4, 0));
+        RebootScheduler scheduler =
+                new RebootScheduler(
+                        mContext,
+                        defaultWindow,
+                        spyDataStore,
+                        bgHandler,
+                        mMockLskfMonitor,
+                        mRebootCoordinator);
+
+        UnifiedRebootWindow aidlCustomWindow = new UnifiedRebootWindow();
+        aidlCustomWindow.startTimeMinutesOfDay = 5 * 60;
+        aidlCustomWindow.endTimeMinutesOfDay = 7 * 60;
+
+        scheduler.setUnifiedRebootWindow(aidlCustomWindow);
+        waitForBackground();
+
+        UnifiedRebootWindow currentWindow = scheduler.getUnifiedRebootWindow();
+        assertThat(currentWindow.startTimeMinutesOfDay).isEqualTo(2 * 60);
+        assertThat(currentWindow.endTimeMinutesOfDay).isEqualTo(4 * 60);
     }
 
     @Test
@@ -759,6 +845,120 @@ public class RebootSchedulerTest {
                             eq(AlarmManager.RTC_WAKEUP), anyLong(), any(PendingIntent.class));
 
             assertThat(dataStore.readRebootRequestsSync()).isEmpty();
+        } finally {
+            testStateFile.delete();
+        }
+    }
+
+    @Test
+    public void testOnStart_persistedUnifiedRebootWindow_hydratesRebootWindowOnSoftReboot()
+            throws Exception {
+        File testStateFile = File.createTempFile("scheduler_hydrate_window_soft", ".pb");
+        testStateFile.deleteOnExit();
+        RebootSchedulerDataStore dataStore =
+                new RebootSchedulerDataStore(new AtomicFile(testStateFile));
+        Handler bgHandler = new Handler(mHandlerThread.getLooper());
+
+        RebootWindow customWindow =
+                new RebootWindow(java.time.LocalTime.of(5, 15), java.time.LocalTime.of(8, 45));
+        dataStore.updateUnifiedRebootWindowSync(customWindow);
+
+        ExtendedMockito.doReturn(true)
+                .when(() -> SystemProperties.getBoolean(eq("sys.boot_completed"), anyBoolean()));
+
+        RebootScheduler scheduler =
+                new RebootScheduler(
+                        mContext,
+                        new RebootWindow(
+                                java.time.LocalTime.of(2, 0), java.time.LocalTime.of(4, 0)),
+                        dataStore,
+                        bgHandler,
+                        mMockLskfMonitor,
+                        mRebootCoordinator);
+
+        try {
+            scheduler.onStart();
+            waitForBackground();
+
+            UnifiedRebootWindow restoredWindow = scheduler.getUnifiedRebootWindow();
+            assertThat(restoredWindow).isNotNull();
+            assertThat(restoredWindow.startTimeMinutesOfDay).isEqualTo(5 * 60 + 15);
+            assertThat(restoredWindow.endTimeMinutesOfDay).isEqualTo(8 * 60 + 45);
+        } finally {
+            testStateFile.delete();
+        }
+    }
+
+    @Test
+    public void testOnStart_persistedUnifiedRebootWindow_hydratesRebootWindowOnColdBoot()
+            throws Exception {
+        File testStateFile = File.createTempFile("scheduler_hydrate_window_cold", ".pb");
+        testStateFile.deleteOnExit();
+        RebootSchedulerDataStore dataStore =
+                new RebootSchedulerDataStore(new AtomicFile(testStateFile));
+        Handler bgHandler = new Handler(mHandlerThread.getLooper());
+
+        RebootWindow customWindow =
+                new RebootWindow(java.time.LocalTime.of(6, 30), java.time.LocalTime.of(9, 15));
+        dataStore.updateUnifiedRebootWindowSync(customWindow);
+
+        ExtendedMockito.doReturn(false)
+                .when(() -> SystemProperties.getBoolean(eq("sys.boot_completed"), anyBoolean()));
+
+        RebootScheduler scheduler =
+                new RebootScheduler(
+                        mContext,
+                        new RebootWindow(
+                                java.time.LocalTime.of(2, 0), java.time.LocalTime.of(4, 0)),
+                        dataStore,
+                        bgHandler,
+                        mMockLskfMonitor,
+                        mRebootCoordinator);
+
+        try {
+            scheduler.onStart();
+            waitForBackground();
+
+            UnifiedRebootWindow restoredWindow = scheduler.getUnifiedRebootWindow();
+            RebootWindow persistedWindow = dataStore.readUnifiedRebootWindowSync();
+            assertThat(restoredWindow).isNotNull();
+            assertThat(restoredWindow.startTimeMinutesOfDay).isEqualTo(6 * 60 + 30);
+            assertThat(restoredWindow.endTimeMinutesOfDay).isEqualTo(9 * 60 + 15);
+            assertThat(persistedWindow).isNotNull();
+            assertThat(persistedWindow.getStartTime()).isEqualTo(customWindow.getStartTime());
+            assertThat(persistedWindow.getEndTime()).isEqualTo(customWindow.getEndTime());
+        } finally {
+            testStateFile.delete();
+        }
+    }
+
+    @Test
+    public void testOnStart_noPersistedUnifiedRebootWindow_preservesDefaultRebootWindow()
+            throws Exception {
+        File testStateFile = File.createTempFile("scheduler_no_window_test", ".pb");
+        testStateFile.deleteOnExit();
+        RebootSchedulerDataStore dataStore =
+                new RebootSchedulerDataStore(new AtomicFile(testStateFile));
+        Handler bgHandler = new Handler(mHandlerThread.getLooper());
+
+        RebootScheduler scheduler =
+                new RebootScheduler(
+                        mContext,
+                        new RebootWindow(
+                                java.time.LocalTime.of(2, 0), java.time.LocalTime.of(4, 0)),
+                        dataStore,
+                        bgHandler,
+                        mMockLskfMonitor,
+                        mRebootCoordinator);
+
+        try {
+            scheduler.onStart();
+            waitForBackground();
+
+            UnifiedRebootWindow window = scheduler.getUnifiedRebootWindow();
+            assertThat(window).isNotNull();
+            assertThat(window.startTimeMinutesOfDay).isEqualTo(2 * 60);
+            assertThat(window.endTimeMinutesOfDay).isEqualTo(4 * 60);
         } finally {
             testStateFile.delete();
         }

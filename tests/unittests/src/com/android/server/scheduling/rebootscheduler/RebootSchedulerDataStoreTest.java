@@ -269,6 +269,33 @@ public class RebootSchedulerDataStoreTest {
         assertThat(window.getEndTime()).isEqualTo(customWindow.getEndTime());
     }
 
+    @Test
+    public void readUnifiedRebootWindowSync_corruptedWindow_returnsNullGracefully()
+            throws Exception {
+        LocalTimeProto invalidStartTime =
+                LocalTimeProto.newBuilder().setHour(99).setMinute(0).build();
+        LocalTimeProto validEndTime = LocalTimeProto.newBuilder().setHour(4).setMinute(0).build();
+        RebootWindowProto corruptedWindowProto =
+                RebootWindowProto.newBuilder()
+                        .setStartTime(invalidStartTime)
+                        .setEndTime(validEndTime)
+                        .build();
+        RebootSchedulerStateProto initialState =
+                RebootSchedulerStateProto.newBuilder()
+                        .setUnifiedRebootWindow(corruptedWindowProto)
+                        .build();
+
+        try (FileOutputStream fos = new FileOutputStream(mTempFile)) {
+            initialState.writeTo(fos);
+        }
+
+        RebootSchedulerDataStore dataStore = new RebootSchedulerDataStore(mStateFile);
+
+        RebootWindow restored = dataStore.readUnifiedRebootWindowSync();
+
+        assertThat(restored).isNull();
+    }
+
     private static RebootClientId createClientId(String packageName) {
         RebootClientId id = new RebootClientId();
         id.packageName = packageName;
