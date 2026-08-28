@@ -128,11 +128,24 @@ public class RebootScheduler implements RebootEvaluationCoordinator.Callback {
     }
 
     /**
-     * Initializes the reboot scheduler during system startup by loading requests from disk
-     * according to the boot lifecycle, registering receivers, and scheduling reboot evaluations.
+     * Initializes the reboot scheduler during system startup by restoring the persisted unified
+     * reboot window, loading requests from disk according to the boot lifecycle, registering
+     * receivers, and scheduling reboot evaluations.
      */
     public void onStart() {
         registerRebootEvaluationReceiver();
+
+        mBackgroundHandler.post(
+                () -> {
+                    try {
+                        RebootWindow persistedWindow = mDataStore.readUnifiedRebootWindowSync();
+                        if (persistedWindow != null) {
+                            mRebootWindow.set(persistedWindow);
+                        }
+                    } catch (Exception e) {
+                        Log.e(TAG, "Failed to read persisted unified reboot window on start", e);
+                    }
+                });
 
         OutcomeReceiver<Void, Exception> receiver =
                 new OutcomeReceiver<Void, Exception>() {
